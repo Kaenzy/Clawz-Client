@@ -51,7 +51,7 @@ namespace
         SamplerState smp : register(s0);
         SamplerState pointSmp : register(s1);
 
-        float4 psCopy(V i) : SV_Target { return float4(frame.Sample(smp, i.uv).rgb, 1); }
+        float4 psCopy(V i) : SV_Target { return frame.Sample(smp, i.uv); }
 
         cbuffer Blur : register(b0)
         {
@@ -99,7 +99,7 @@ namespace
             }
             else vel = Motion(i.uv, 2048.0);
             float len = length(vel);
-            if (len < 3e-5) return float4(frame.SampleLevel(smp, i.uv, 0).rgb, 1);
+            if (len < 3e-5) return frame.SampleLevel(smp, i.uv, 0); // with its alpha: the game may put the image over another one
             int count = clamp((int)ceil(len * 250.0), 6, 100);
             float3 sum = 0;
             [loop] for (int k = 0; k < count; ++k)
@@ -107,13 +107,13 @@ namespace
                 float3 c = frame.SampleLevel(smp, i.uv + vel * ((k + Ign(i.pos.xy + float2(k, k * 1.4))) / count - 0.5), 0).rgb;
                 sum += c * c;
             }
-            return float4(sqrt(sum / count), 1);
+            return float4(sqrt(sum / count), frame.SampleLevel(smp, i.uv, 0).a);
         }
 
         float4 psCamera(V i) : SV_Target
         {
             float2 vel = Motion(i.uv, flags.y > 0.5 ? Distance(i.uv) : 1.0);
-            if (dot(vel, vel) < 1e-9) return float4(frame.SampleLevel(smp, i.uv, 0).rgb, 1);
+            if (dot(vel, vel) < 1e-9) return frame.SampleLevel(smp, i.uv, 0); // with its alpha: the game may put the image over another one
 
             float jitter = (Ign(i.pos.xy) - 0.5) / 15.0;
             float3 sum = 0;
@@ -125,7 +125,7 @@ namespace
                 sum += frame.SampleLevel(smp, i.uv + vel * t, 0).rgb * w;
                 total += w;
             }
-            return float4(sum / total, 1);
+            return float4(sum / total, frame.SampleLevel(smp, i.uv, 0).a);
         }
     )";
 
@@ -406,6 +406,15 @@ namespace MotionBlur
         }
         ctx->CopyResource(back, s_accum);
         back->Release();
+    }
+
+    void Put(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D* image, ID3D11RenderTargetView* target)
+    {
+        ID3D11Texture2D* from = Prepare(dev, image);
+        if (!from) return;
+        ctx->CopyResource(s_frame, from);
+        FullscreenPass(ctx, target, s_psCopy, s_point, nullptr, nullptr, nullptr);
+        from->Release();
     }
 
     void Release()

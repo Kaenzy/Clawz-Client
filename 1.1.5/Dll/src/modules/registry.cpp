@@ -6,6 +6,7 @@
 #include "menu.h"
 #include "movement/movement.h"
 #include "fogcontrol.h"
+#include "game.h"
 #include <windows.h>
 #include <cstdlib>
 #include <cstring>
@@ -145,5 +146,5 @@ namespace Modules
 
     void EngineFrame() { FogControl::Apply(); } // after every module said what it wants from the fog
     void EngineShutdown() { FogControl::Release(); }
-    bool GameScreenOpen() { return false; }
+    bool HudHidden() { return !Game::LocalPlayer(); }
 }

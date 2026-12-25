@@ -28,8 +28,8 @@ internal static class Injector
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    /// <summary>Unloads a running copy, then loads <paramref name="source"/>. Null on success, else the error.</summary>
-    public static string? Inject(Client client, Process game, string source, Action<string> status)
+    /// <summary>Unloads a running copy, calls <paramref name="beforeLoad"/>, then loads <paramref name="source"/>. Null on success, else the error.</summary>
+    public static string? Inject(Client client, Process game, string source, Action<string> status, Action? beforeLoad = null)
     {
         Directory.CreateDirectory(client.ControlDir);
         var flags = client.UnloadFlags.Select(name => Path.Combine(client.ControlDir, name)).ToList();
@@ -43,6 +43,7 @@ internal static class Injector
             if (LoadedCopies(client, game).Any()) return "The running copy did not unload. Restart Minecraft and try again.";
         }
         flags.ForEach(File.Delete);
+        beforeLoad?.Invoke();
 
         // Fresh copy per injection; old copies are deleted once nothing holds them.
         string loadedDir = Path.Combine(Path.GetDirectoryName(source)!, "loaded");

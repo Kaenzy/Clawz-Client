@@ -64,6 +64,7 @@ else:
     modules = re.findall(r"module (.+?): (ready|NOT FOUND)", h.log())
     for name, _ in modules: h.page(name), time.sleep(0.05)
     for tab in range(9): h.page(f"tab:{tab}"), time.sleep(0.2)
+    h.page("hudedit"), time.sleep(0.5) # draws every HUD element (hidden without a world)
     h.page("set:Zoom/Zoom level=7")
     cfg = os.path.join(h.state, "clawz.cfg")
     h.wait(lambda: os.path.exists(cfg) and "Zoom level=7" in open(cfg, encoding="utf-8").read())

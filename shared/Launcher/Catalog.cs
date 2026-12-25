@@ -39,11 +39,14 @@ internal static partial class Catalog
         return http;
     }
 
+    /// <summary>A built release that isn't published yet, used instead of GitHub (Clawz.exe --release folder, shared\try.bat).</summary>
+    internal static string? Folder;
+
     /// <summary>The list as it was last time, [] when there is none.</summary>
     internal static List<Client> Known()
     {
         if (Client.Embedded() is Client inside) return [inside];
-        try { return Parse(File.ReadAllBytes(Saved)); }
+        try { return Parse(File.ReadAllBytes(Folder is string folder ? Path.Combine(folder, "clients.json") : Saved)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return []; }
     }
 
@@ -51,6 +54,7 @@ internal static partial class Catalog
     internal static async Task<List<Client>> FetchAsync()
     {
         if (Client.Embedded() is Client inside) return [inside];
+        if (Folder != null) return Known();
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         byte[] json = await Http.GetByteArrayAsync(ListUrl, limit.Token);
         var clients = Parse(json);
@@ -87,7 +91,8 @@ internal static partial class Catalog
         try
         {
             Directory.CreateDirectory(client.DataDir);
-            await DownloadAsync(client.Url, part, percent, cancel);
+            if (Folder is string folder) File.Copy(Path.Combine(folder, Path.GetFileName(new Uri(client.Url).LocalPath)), part, overwrite: true);
+            else await DownloadAsync(client.Url, part, percent, cancel);
             if (HashOf(part) != client.Sha256) throw new InvalidOperationException("The download was damaged. Press Play to try again.");
             File.Move(part, client.Dll, overwrite: true);
             return client.Dll;

@@ -59,7 +59,11 @@ public partial class LauncherWindow : Window
         ClientVersion.Text = "Launcher " + typeof(LauncherWindow).Assembly.GetName().Version?.ToString(3);
         Home.ShowCat(white: true);
         ShowClients(Catalog.Known());
-        Loaded += async (_, _) => await FetchAsync();
+        Loaded += async (_, _) =>
+        {
+            if (Preferences.Sync && clients.Count > 1) await Task.Run(() => Sync(() => { SettingsSync.Collect(clients); return true; }));
+            await FetchAsync();
+        };
         Activated += async (_, _) =>
         {
             if (!IsLoaded) return;
@@ -75,7 +79,7 @@ public partial class LauncherWindow : Window
 
     private void ShowClients(List<Client> list)
     {
-        string? keep = picked ? Selected?.Client.Game : LastVersion.Read();
+        string? keep = picked ? Selected?.Client.Game : Preferences.LastVersion;
         filling = true;
         clients = list;
         entries = clients.ConvertAll(client => new VersionEntry(client) { State = installation.State(client) });
@@ -180,6 +184,7 @@ public partial class LauncherWindow : Window
         FolderHeading.Text = FolderTitle;
         LinkHeading.Text = LinkTitle;
         FolderButtons.IsEnabled = Selected != null;
+        ShowSync();
         Play.IsDefault = false;
         Back.Focus();
     }
@@ -226,6 +231,55 @@ public partial class LauncherWindow : Window
         }
     }
 
+    /// <summary>A problem with the settings must not keep anybody from playing: it is shown in Settings.</summary>
+    private static bool Sync(Func<bool> action)
+    {
+        try
+        {
+            bool changed = action();
+            Preferences.SyncError = null;
+            return changed;
+        }
+        catch (Exception ex)
+        {
+            Preferences.SyncError = ex.Message;
+            return false;
+        }
+    }
+
+    private void ShowSync(List<Client>? choice = null)
+    {
+        SyncCard.Visibility = clients.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        SyncSwitch.IsChecked = choice != null || Preferences.Sync;
+        SyncChoice.ItemsSource = choice;
+        SyncText.Text = choice != null ? "Start with the settings of"
+            : Preferences.Sync && Preferences.SyncError is string error ? error
+            : "Keybinds, features, HUD and configs. What a version doesn’t have is skipped.";
+    }
+
+    private void SyncClick(object sender, RoutedEventArgs e)
+    {
+        if (SyncChoice.ItemsSource != null || Preferences.Sync) // changed their mind, or off: every version keeps what it has
+        {
+            Preferences.Sync = false;
+            ShowSync();
+            return;
+        }
+        var choice = SettingsSync.WithSettings(clients);
+        if (choice.Count > 1) ShowSync(choice);
+        else StartSync(choice.FirstOrDefault());
+    }
+
+    private void SyncChoiceClick(object sender, RoutedEventArgs e) => StartSync((Client)((Button)sender).DataContext);
+
+    private void StartSync(Client? source)
+    {
+        Preferences.Sync = Sync(() => { SettingsSync.Start(clients, source); return true; });
+        string? error = Preferences.SyncError;
+        ShowSync();
+        if (error != null) SyncText.Text = error;
+    }
+
     private const string LinkTitle = "Links";
 
     private void OpenLinkClick(object sender, RoutedEventArgs e)
@@ -264,7 +318,8 @@ public partial class LauncherWindow : Window
         if (Selected?.Client is not Client client) return;
         launching = true;
         launchError = "";
-        LastVersion.Write(client.GameVersion);
+        Preferences.LastVersion = client.GameVersion;
+        bool sync = Preferences.Sync && clients.Count > 1;
         Home.MotionEnabled = false;
         Versions.IsEnabled = SettingsButton.IsEnabled = false;
         SetPlay("Starting…", false);
@@ -292,9 +347,10 @@ public partial class LauncherWindow : Window
             ShowStatus("Loading Clawz…");
             // A game that is already running is fine: a copy in it is taken out first (its settings are saved).
             string? error = await Task.Run(() =>
-                Injector.IsLoaded(client, game, dll) ? null
-                : Injector.Inject(client, game, dll, _ => { }));
+                Injector.IsLoaded(client, game, dll) && !(sync && Sync(() => SettingsSync.Apply(clients, client, write: false))) ? null
+                : Injector.Inject(client, game, dll, _ => { }, () => { if (sync) Sync(() => SettingsSync.Apply(clients, client)); }));
             if (error != null) throw new InvalidOperationException(error);
+            if (sync && !client.Gdk) App.StartCollector(game.Id);
             launching = false;
             Close();
             return;

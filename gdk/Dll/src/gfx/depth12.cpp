@@ -3,6 +3,7 @@
 // the resource barriers on the game's command lists and wrapped for D3D11, read-only. Also the world pass (below).
 #include <d3d11on12.h>
 #include "depth12.h"
+#include "blur.h"
 #include "menu.h"
 #include "MinHook.h"
 #include <atomic>
@@ -75,9 +76,15 @@ namespace
     // target of the back buffer's size that the game hands over for reading (barrier) before the UI's draws. The submit is
     // split there, before the list with the barrier when that comes ahead of the list's draws, else behind it: a prebuilt
     // list copies the image out, the pass runs on the copy (D3D11On12), a second prebuilt list copies it back. One copy per
-    // image and frame in flight. Which target it is, is tried out: the last one handed over first, then the ones before it,
-    // then the back buffer; Check tells whether what the pass drew is on the screen. When nothing works, WorldPassFails()
-    // and the caller blurs the finished frame.
+    // image and frame in flight. The game can also draw world and UI on one image, in several lists (logged on 1.26.51: 24
+    // lists, about 1000 draws in lists 6 to 18, the image handed over in list 20, the back buffer drawn by list 21). Then the
+    // split is between those lists: at the last one that starts by clearing the depth, else each one in turn; and only while
+    // the image is being drawn to. Which image and place it is, is looked up without changing anything on the screen (Search).
+    // With anti-aliasing (1.26.51, user's log) world and HUD go into a multisampled image that is resolved at the end, and the
+    // HUD's own layer is put on it shortly before: that image is wrapped itself, resolved, blurred and drawn back.
+    // The image at each place is compared with the finished frame, once in the middle (is it the world?) and once at the
+    // hotbar (is the HUD in it already?). Check then watches that the blur stays on the screen. When there is no such place,
+    // WorldPassFails() and the caller blurs the finished frame.
     struct WorldCopy
     {
         ID3D12Resource* image = nullptr; // a back buffer (the swap chain keeps it alive until ClearBackBuffers) or a target (referenced)
@@ -86,9 +93,12 @@ namespace
         ID3D12Resource* copy = nullptr; // COPY_DEST between frames
         ID3D12CommandAllocator* allocator[2] = {};
         ID3D12GraphicsCommandList* list[2] = {}; // out, back in: closed, submitted again each frame (the queue runs them in order)
-        ID3D11Texture2D* wrapped = nullptr;
+        ID3D11Texture2D* wrapped = nullptr; // of the copy; multisampled: of the image itself, without copy and lists
+        ID3D11RenderTargetView* rtv = nullptr; // multisampled
+        unsigned used = 0; // s_passes when it was used last
     };
-    WorldCopy s_worlds[16];
+    WorldCopy s_worlds[32];
+    unsigned s_passes = 0;
     ID3D12Resource* s_backs[kMaxBacks] = {};
     D3D12_RESOURCE_DESC s_backDesc = {};
     std::atomic<int> s_backCount = 0;
@@ -105,20 +115,21 @@ namespace
     ID3D11DeviceContext* s_context = nullptr;
     Depth12::NeededFn s_needed = nullptr;
     Depth12::WorldPassFn s_pass = nullptr;
-    int s_tried = -1, s_try = 0, s_misses = 0, s_noPlace = 0; // which image: 0 = the last one handed over, 1 the one before...
+    int s_misses = 0, s_noPlace = 0;
     std::atomic<bool> s_fails = false;
-    int s_withPass = 0, s_idle = 0, s_noUi = 0, s_skipped = 0, s_unseen = 0;
+    int s_withPass = 0, s_idle = 0, s_noUi = 0, s_skipped = 0, s_unseen = 0, s_lost = 0;
 
     struct UiList
     {
         std::atomic<ID3D12GraphicsCommandList*> list = nullptr;
         std::atomic<int> draws = 0;
+        std::atomic<bool> clears = false; // it clears that depth view before its first draw
         std::atomic<bool> presents = false; // it also hands the back buffer over for presenting
     };
     UiList s_uiLists[128];
     std::atomic<int> s_batchLog = 0;
 
-    void TagUiList(ID3D12GraphicsCommandList* list)
+    void TagUiList(ID3D12GraphicsCommandList* list, bool clear = false)
     {
         if (!s_want) return;
         for (UiList& slot : s_uiLists)
@@ -126,7 +137,8 @@ namespace
             ID3D12GraphicsCommandList* none = nullptr;
             if (slot.list == list || slot.list.compare_exchange_strong(none, list))
             {
-                slot.draws++;
+                if (!clear) slot.draws++;
+                else if (!slot.draws) slot.clears = true;
                 return;
             }
         }
@@ -137,7 +149,7 @@ namespace
         for (UiList& slot : s_uiLists)
             if (slot.list == list) slot.presents = true;
     }
-    // Images of the back buffer's size a list hands over: for reading, or a back buffer to be presented.
+    // Images of the back buffer's size a list hands over for reading, or takes as a render target (back buffers too).
     // A ring: D3D11On12's lists are noted here as well but never come by in Execute.
     struct Handover
     {
@@ -147,6 +159,7 @@ namespace
         DXGI_FORMAT format = {};
         bool drawn = false; // the list had drawn something before
         bool afterUi = false; // ... of the UI
+        bool begins = false; // becomes a render target
         UINT index = 0; // in the submit
     };
     constexpr unsigned kHandovers = 256;
@@ -154,16 +167,16 @@ namespace
     unsigned s_nextHandover = 0;
     std::mutex s_handoverMutex;
     thread_local ID3D12GraphicsCommandList* t_list = nullptr; // the list this thread draws into, since its Reset
-    void TagHandover(ID3D12GraphicsCommandList* list, ID3D12Resource* image, D3D12_RESOURCE_STATES after)
+    void TagHandover(ID3D12GraphicsCommandList* list, ID3D12Resource* image, D3D12_RESOURCE_STATES after, bool begins)
     {
         const D3D12_RESOURCE_DESC d = image->GetDesc();
-        if (d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || d.Width != s_backDesc.Width || d.Height != s_backDesc.Height || d.SampleDesc.Count != 1 || IsBack(image)) return;
-        if (d.Format != s_backDesc.Format && d.Format != DXGI_FORMAT_R8G8B8A8_TYPELESS && d.Format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB && d.Format != DXGI_FORMAT_R11G11B10_FLOAT) return;
+        if (d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || d.Width != s_backDesc.Width || d.Height != s_backDesc.Height || (!begins && IsBack(image))) return;
+        if (d.Format != s_backDesc.Format && d.Format != DXGI_FORMAT_R8G8B8A8_TYPELESS && d.Format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB && d.Format != DXGI_FORMAT_R11G11B10_FLOAT && d.Format != DXGI_FORMAT_R16G16B16A16_FLOAT && d.Format != DXGI_FORMAT_R10G10B10A2_UNORM) return;
         bool afterUi = false;
         for (UiList& slot : s_uiLists)
             if (slot.list == list) afterUi = slot.draws > 0;
         std::lock_guard lock(s_handoverMutex);
-        s_handovers[s_nextHandover++ % kHandovers] = {list, image, after, d.Format, t_list == list, afterUi};
+        s_handovers[s_nextHandover++ % kHandovers] = {list, image, after, d.Format, t_list == list, afterUi, begins};
     }
     // What a submitted list handed over, in order, added to `out`; forgets the list.
     void TakeHandovers(ID3D12CommandList* list, UINT index, std::vector<Handover>* out)
@@ -180,19 +193,19 @@ namespace
     }
     void ForgetLists()
     {
-        for (UiList& slot : s_uiLists) slot.draws = 0, slot.presents = false, slot.list = nullptr;
+        for (UiList& slot : s_uiLists) slot.draws = 0, slot.presents = slot.clears = false, slot.list = nullptr;
         std::lock_guard lock(s_handoverMutex);
         for (Handover& h : s_handovers) h = {};
     }
 
     // Draws with the swap chain's depth view in a submitted list; forgets the list.
-    int TakeUiDraws(ID3D12CommandList* list, bool& presents)
+    int TakeUiDraws(ID3D12CommandList* list, bool& presents, bool& clears)
     {
         for (UiList& slot : s_uiLists)
             if (slot.list == static_cast<void*>(list))
             {
                 const int draws = slot.draws.exchange(0);
-                presents = slot.presents.exchange(false);
+                presents = slot.presents.exchange(false), clears = slot.clears.exchange(false);
                 slot.list = nullptr;
                 return draws;
             }
@@ -215,8 +228,9 @@ namespace
             if (s_probe > 0 && ((t.StateBefore | t.StateAfter) & (D3D12_RESOURCE_STATE_DEPTH_WRITE | D3D12_RESOURCE_STATE_DEPTH_READ)))
                 Note(t.pResource, t.StateBefore, t.StateAfter);
             if (s_want && t.StateAfter == D3D12_RESOURCE_STATE_PRESENT && t.StateBefore == D3D12_RESOURCE_STATE_RENDER_TARGET) TagPresent(list, t.pResource);
-            if (s_want && t.StateBefore == D3D12_RESOURCE_STATE_RENDER_TARGET && (t.StateAfter & (D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE)))
-                TagHandover(list, t.pResource, t.StateAfter);
+            if (s_want && t.StateBefore == D3D12_RESOURCE_STATE_RENDER_TARGET && (t.StateAfter & (D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE | D3D12_RESOURCE_STATE_RESOLVE_SOURCE)))
+                TagHandover(list, t.pResource, t.StateAfter, false);
+            if (s_want && t.StateAfter == D3D12_RESOURCE_STATE_RENDER_TARGET) TagHandover(list, t.pResource, t.StateAfter, true);
             if (t.StateBefore == kRead && t.StateAfter == D3D12_RESOURCE_STATE_COPY_DEST && t.pResource != s_copy)
             {
                 const D3D12_RESOURCE_DESC d = t.pResource->GetDesc();
@@ -304,6 +318,13 @@ namespace
         }
         oOm(list, n, rtv, single, dsv);
     }
+    using ClearFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_CLEAR_FLAGS, FLOAT, UINT8, UINT, const D3D12_RECT*);
+    ClearFn oClearDsv;
+    void STDMETHODCALLTYPE hkClearDsv(ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE dsv, D3D12_CLEAR_FLAGS flags, FLOAT depth, UINT8 stencil, UINT n, const D3D12_RECT* rects)
+    {
+        if ((flags & D3D12_CLEAR_FLAG_DEPTH) && s_uiDsv && dsv.ptr == s_uiDsv) TagUiList(list, true);
+        oClearDsv(list, dsv, flags, depth, stencil, n, rects);
+    }
     using ResetFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12CommandAllocator*, ID3D12PipelineState*);
     ResetFn oReset;
     HRESULT STDMETHODCALLTYPE hkReset(ID3D12GraphicsCommandList* list, ID3D12CommandAllocator* allocator, ID3D12PipelineState* state)
@@ -326,64 +347,152 @@ namespace
         t_list = list; // after the call: the debug layer's inner list comes by in it
     }
 
-    // Whether what the pass drew is what ends up on the screen: a row of pixels in the middle before the pass, after it and in
-    // the finished frame. The frame has to look more like the row after it (correlation: the game may still change brightness).
-    struct Check
+    // Pixels to compare images by: five rows in the middle of the screen, two in the hotbar. Green only, roughly as bright as on
+    // the screen (an image can be HDR, the game can still change the brightness: compared by correlation).
+    struct Pixels
     {
-        static constexpr UINT kPixels = 256;
-        int step = 0, wait = 0; // 0 waits for a pass, 1 for its frame, 2.. until the GPU is done
-        int told = -1;
-        ID3D11Texture2D* row[3] = {};
-        DXGI_FORMAT format[3] = {};
-        void Take(int i, ID3D11Texture2D* from)
+        static constexpr UINT kWidth = 256, kWorld = 5, kRows = 7;
+        static constexpr float kAt[kRows] = {0.25f, 0.33f, 0.41f, 0.59f, 0.67f, 0.95f, 0.965f};
+        ID3D11Texture2D* tex = nullptr;
+        DXGI_FORMAT format = {};
+        float v[kRows][kWidth];
+        void Take(ID3D11Texture2D* from)
         {
             D3D11_TEXTURE2D_DESC d = {};
             from->GetDesc(&d);
-            if (d.Width < kPixels) return;
-            const D3D11_BOX box = {d.Width / 2 - kPixels / 2, d.Height * 2 / 5, 0, d.Width / 2 + kPixels / 2, d.Height * 2 / 5 + 1, 1};
-            d.Width = kPixels, d.Height = 1, d.Usage = D3D11_USAGE_STAGING, d.BindFlags = d.MiscFlags = 0, d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-            if (row[i] && format[i] != d.Format) row[i]->Release(), row[i] = nullptr;
-            format[i] = d.Format;
-            if (row[i] || SUCCEEDED(s_device->CreateTexture2D(&d, nullptr, &row[i]))) s_context->CopySubresourceRegion(row[i], 0, 0, 0, 0, from, 0, &box);
+            if (d.Width < kWidth) return;
+            const UINT w = d.Width, h = d.Height;
+            d.Width = kWidth, d.Height = kRows, d.Usage = D3D11_USAGE_STAGING, d.BindFlags = d.MiscFlags = 0, d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (tex && format != d.Format) Release();
+            format = d.Format;
+            if (!tex && FAILED(s_device->CreateTexture2D(&d, nullptr, &tex))) return;
+            for (UINT i = 0; i < kRows; i++)
+            {
+                const UINT y = static_cast<UINT>(h * kAt[i]), x = w / 2 - kWidth / 2;
+                const D3D11_BOX box = {x, y, 0, x + kWidth, y + 1, 1};
+                s_context->CopySubresourceRegion(tex, 0, 0, i, 0, from, 0, &box);
+            }
         }
+        bool Read()
+        {
+            D3D11_MAPPED_SUBRESOURCE m = {};
+            if (!tex || FAILED(s_context->Map(tex, 0, D3D11_MAP_READ, 0, &m))) return false;
+            for (UINT i = 0; i < kRows; i++)
+                for (UINT x = 0; x < kWidth; x++)
+                {
+                    const uint8_t* row = static_cast<const uint8_t*>(m.pData) + i * m.RowPitch;
+                    v[i][x] = format == DXGI_FORMAT_R16G16B16A16_FLOAT || format == DXGI_FORMAT_R16G16B16A16_TYPELESS
+                        ? Half(reinterpret_cast<const uint16_t*>(row)[x * 4 + 1]) : Green(reinterpret_cast<const uint32_t*>(row)[x], format);
+                }
+            s_context->Unmap(tex, 0);
+            return true;
+        }
+        static float Shown(float v) { return std::sqrt(v / (1.f + v)); }
+        static float Half(uint16_t p) { return p & 0x8000 ? 0.f : Shown((p >> 10) ? std::ldexp(1.f + (p & 1023) / 1024.f, (p >> 10) - 15) : 0.f); }
         static float Green(uint32_t p, DXGI_FORMAT f)
         {
+            if (f == DXGI_FORMAT_R10G10B10A2_UNORM || f == DXGI_FORMAT_R10G10B10A2_TYPELESS) return ((p >> 10) & 1023) / 1023.f;
             if (f != DXGI_FORMAT_R11G11B10_FLOAT) return ((p >> 8) & 255) / 255.f;
             const uint32_t g = (p >> 11) & 2047; // 5 bits exponent, 6 bits mantissa
-            const float v = (g >> 6) ? std::ldexp(1.f + (g & 63) / 64.f, static_cast<int>(g >> 6) - 15) : 0.f;
-            return std::sqrt(v / (1.f + v)); // roughly as bright as on the screen
+            return Shown((g >> 6) ? std::ldexp(1.f + (g & 63) / 64.f, static_cast<int>(g >> 6) - 15) : 0.f);
         }
+        static bool Flat(const float* a)
+        {
+            float lo = a[0], hi = a[0];
+            for (UINT i = 1; i < kWidth; i++) lo = std::min(lo, a[i]), hi = std::max(hi, a[i]);
+            return hi - lo < 0.02f;
+        }
+        // 1 = the same picture, 0 = nothing in common, -1 = both plain and equally bright: says nothing
         static float Alike(const float* a, const float* b)
         {
             float ma = 0.f, mb = 0.f, ab = 0.f, aa = 1e-6f, bb = 1e-6f;
-            for (UINT i = 0; i < kPixels; i++) ma += a[i] / kPixels, mb += b[i] / kPixels;
-            for (UINT i = 0; i < kPixels; i++) ab += (a[i] - ma) * (b[i] - mb), aa += (a[i] - ma) * (a[i] - ma), bb += (b[i] - mb) * (b[i] - mb);
-            return ab / std::sqrt(aa * bb);
+            for (UINT i = 0; i < kWidth; i++) ma += a[i] / kWidth, mb += b[i] / kWidth;
+            const bool fa = Flat(a), fb = Flat(b);
+            if (fa && fb) return std::fabs(ma - mb) < 0.05f ? -1.f : 0.f;
+            if (fa || fb) return 0.f;
+            for (UINT i = 0; i < kWidth; i++) ab += (a[i] - ma) * (b[i] - mb), aa += (a[i] - ma) * (a[i] - ma), bb += (b[i] - mb) * (b[i] - mb);
+            return std::max(ab / std::sqrt(aa * bb), 0.f);
         }
-        // 1 = visible, 0 = not, -1 = nothing to say yet
-        int Frame(ID3D11Texture2D* frame)
+        // Over the rows of the middle: the median, so a name tag in one of them doesn't count. -1 = nothing to see in most.
+        static float World(const Pixels& a, const Pixels& b)
         {
-            if (step < 1) return -1;
-            if (step == 1) Take(2, frame);
-            if (++step < 8) return -1;
-            step = wait = 0;
-            float rows[3][kPixels];
-            for (int i = 0; i < 3; i++)
-            {
-                D3D11_MAPPED_SUBRESOURCE m = {};
-                if (!row[i] || FAILED(s_context->Map(row[i], 0, D3D11_MAP_READ, 0, &m))) return -1;
-                for (UINT p = 0; p < kPixels; p++) rows[i][p] = Green(static_cast<const uint32_t*>(m.pData)[p], format[i]);
-                s_context->Unmap(row[i], 0);
-            }
-            const float changed = Alike(rows[0], rows[1]), before = Alike(rows[2], rows[0]), after = Alike(rows[2], rows[1]);
-            if (changed > 0.97f || std::max(before, after) < 0.8f || std::fabs(after - before) < 0.02f) return -1; // nothing much to see in this frame, or something in front
-            if (const int now = after > before; now != told) told = now, Log("depth12: the screen is %.3f like the image after the pass, %.3f like the one before: %s", after, before, after > before ? "visible" : "NOT visible");
-            return after > before;
+            float r[kWorld];
+            int n = 0;
+            for (UINT i = 0; i < kWorld; i++)
+                if (const float x = Alike(a.v[i], b.v[i]); x >= 0.f) r[n++] = x;
+            if (n < 2) return -1.f;
+            std::sort(r, r + n);
+            return r[n / 2];
+        }
+        static float Hud(const Pixels& a, const Pixels& b)
+        {
+            float worst = 1.f;
+            for (UINT i = kWorld; i < kRows; i++)
+                if (const float x = Alike(a.v[i], b.v[i]); x >= 0.f) worst = std::min(worst, x);
+            return worst;
         }
         void Release()
         {
-            for (auto& r : row)
-                if (r) r->Release(), r = nullptr;
+            if (tex) tex->Release(), tex = nullptr;
+        }
+    };
+
+    // A place for the world pass, told in a way that holds from frame to frame.
+    struct Place
+    {
+        enum class Image { Before, Later, Back } image = Image::Before; // handed over before the UI's draws, behind the first of them, the back buffer
+        enum class At { Handover, Clear, First, Last } at = At::Handover; // where it is handed over; the last list that clears the depth; the n-th UI list from the start / the end
+        int nth = 0, n = 0; // image: from the last one back; list
+        bool operator==(const Place&) const = default;
+    };
+    // The search: one place per frame, only looked at.
+    struct Search
+    {
+        struct Found { Place place; Pixels image, frame; UINT split = 0; };
+        std::vector<Found> all;
+        size_t next = 0;
+        int wait = -1; // frames since the last one was taken
+        bool started = false, taken = false; // taken: this frame's image is there, the finished frame isn't yet
+        int rounds = 0;
+        void Restart()
+        {
+            for (Found& f : all) f.image.Release(), f.frame.Release();
+            all.clear(), next = 0, wait = -1, started = taken = false;
+        }
+    };
+    Search s_search;
+    Place s_place;
+    bool s_have = false, s_hudInside = false; // a place was found; the HUD is in its image (or there is none)
+    std::vector<Place> s_bad; // looked right, but the blur wasn't on the screen
+    void ForgetPlace() { s_search.Restart(), s_search.rounds = 0, s_have = false, s_misses = s_noPlace = 0; }
+
+    // Whether what the pass drew is what ends up on the screen: the image before the pass, after it, and the finished frame.
+    struct Check
+    {
+        int step = 0, wait = 0; // 0 waits for a pass, 1 for its frame, 2.. until the GPU is done
+        int told = -1;
+        Pixels image[3];
+        // 1 = visible, 0 = not, -1 = nothing to say
+        int Frame(ID3D11Texture2D* frame)
+        {
+            if (step < 1) return -1;
+            if (step == 1) image[2].Take(frame);
+            if (++step < 8) return -1;
+            step = wait = 0;
+            for (Pixels& p : image)
+                if (!p.Read()) return -1;
+            const float changed = Pixels::World(image[0], image[1]), before = Pixels::World(image[2], image[0]), after = Pixels::World(image[2], image[1]);
+            int plain = 0; // the world was there before the pass, and the screen is empty
+            for (UINT i = 0; i < Pixels::kWorld; i++) plain += Pixels::Flat(image[2].v[i]) && !Pixels::Flat(image[0].v[i]);
+            int now = -1;
+            if (plain >= 4) now = 0;
+            else if (changed < 0.97f && std::fabs(after - before) > 0.02f && std::max(after, before) > 0.8f) now = after > before;
+            if (now >= 0 && now != told) told = now, Log("depth12: the screen is %.3f like the image after the pass, %.3f like the one before, %d of 5 rows empty: %s", after, before, plain, now ? "visible" : "NOT visible");
+            return now;
+        }
+        void Release()
+        {
+            for (Pixels& p : image) p.Release();
             step = wait = 0, told = -1;
         }
     };
@@ -409,6 +518,7 @@ namespace Depth12
             void** vt = *reinterpret_cast<void***>(list);
             MH_CreateHook(vt[26], &hkBarrier, reinterpret_cast<void**>(&oBarrier));
             MH_CreateHook(vt[10], &hkReset, reinterpret_cast<void**>(&oReset));
+            MH_CreateHook(vt[47], &hkClearDsv, reinterpret_cast<void**>(&oClearDsv));
             MH_CreateHook(vt[46], &hkOm, reinterpret_cast<void**>(&oOm));
             MH_CreateHook(vt[13], &hkDrawIndexed, reinterpret_cast<void**>(&oDrawIndexed));
             MH_CreateHook(vt[12], &hkDraw, reinterpret_cast<void**>(&oDraw));
@@ -482,20 +592,22 @@ namespace Depth12
             if (resource == back) AddBackView(view);
         s_backCount = index + 1;
     }
+    static void DropCopy(WorldCopy& w)
+    {
+        if (w.rtv) w.rtv->Release();
+        if (w.wrapped) w.wrapped->Release();
+        for (int k = 0; k < 2; k++)
+        {
+            if (w.list[k]) w.list[k]->Release();
+            if (w.allocator[k]) w.allocator[k]->Release();
+        }
+        if (w.copy) w.copy->Release();
+        if (w.image && !IsBack(w.image)) w.image->Release();
+        w = {};
+    }
     void ClearBackBuffers()
     {
-        for (WorldCopy& w : s_worlds)
-        {
-            if (w.wrapped) w.wrapped->Release();
-            for (int k = 0; k < 2; k++)
-            {
-                if (w.list[k]) w.list[k]->Release();
-                if (w.allocator[k]) w.allocator[k]->Release();
-            }
-            if (w.copy) w.copy->Release();
-            if (w.image && !IsBack(w.image)) w.image->Release();
-            w = {};
-        }
+        for (WorldCopy& w : s_worlds) DropCopy(w);
         {
             std::lock_guard lock(s_viewMutex);
             s_backCount = 0;
@@ -504,7 +616,8 @@ namespace Depth12
         ForgetUiDsv();
         ForgetLists();
         s_check.Release();
-        s_try = s_misses = s_noPlace = 0, s_tried = -1, s_fails = false;
+        ForgetPlace();
+        s_bad.clear(), s_fails = false;
     }
     void SetWorldPass(ID3D11On12Device* on12, ID3D11Device* device, ID3D11DeviceContext* context, NeededFn needed, WorldPassFn pass)
     {
@@ -517,12 +630,14 @@ namespace Depth12
         static int found = 0;
         if (const int now = s_refind; now != found) found = now, s_warmup = 5, s_unseen = 0;
         // The swap chain's depth view isn't drawn with any more (window resized, renderer restarted): find it again.
-        if (want && s_uiDsv && ++s_unseen > 240)
+        if (want && s_uiDsv && ++s_unseen > 120)
         {
             Log("depth12: no draws with the swap chain depth view, looking for it again");
             s_unseen = 0;
             ForgetUiDsv();
         }
+        // Never seen for long: the caller blurs the finished frame instead.
+        if (want && !s_fails && ++s_lost > 900) s_lost = 0, s_fails = true, Log("depth12: the UI's lists can't be found, the finished frame is blurred instead");
         const bool off = !want && s_want;
         s_want = want;
         if (off) ForgetLists();
@@ -535,22 +650,36 @@ namespace Depth12
         s_withPass = s_idle = s_noUi = s_skipped = 0;
     }
 
+    static DXGI_FORMAT Typed(DXGI_FORMAT f) { return f == DXGI_FORMAT_R8G8B8A8_TYPELESS ? DXGI_FORMAT_R8G8B8A8_UNORM : f; }
+
     // The copy for an image and frame in flight, made when first needed. Null = none (failed, or too many images).
     static WorldCopy* CopyOf(ID3D12Resource* image, UINT frame, D3D12_RESOURCE_STATES state)
     {
         WorldCopy* found = nullptr;
         for (WorldCopy& w : s_worlds)
         {
-            if (w.image == image && w.frame == frame && w.state == state) return w.list[1] ? &w : nullptr;
+            if (w.image == image && w.frame == frame && w.state == state) return w.used = s_passes, w.list[1] || w.rtv ? &w : nullptr;
+            if (w.image && s_passes - w.used > 600) DropCopy(w); // from the search, or of a target that is gone
             if (!w.image && !found) found = &w;
         }
         ID3D12Device* device = nullptr;
         if (!found || FAILED(image->GetDevice(IID_PPV_ARGS(&device)))) return nullptr;
         WorldCopy& w = *found;
-        w.image = image, w.frame = frame, w.state = state;
+        w.image = image, w.frame = frame, w.state = state, w.used = s_passes;
         const bool back = IsBack(image);
         if (!back) image->AddRef();
         const D3D12_RESOURCE_DESC d = image->GetDesc();
+        if (d.SampleDesc.Count > 1)
+        {
+            device->Release();
+            if (state != D3D12_RESOURCE_STATE_RENDER_TARGET) return nullptr;
+            D3D11_RESOURCE_FLAGS flags = {D3D11_BIND_RENDER_TARGET};
+            HRESULT hr = s_on12->CreateWrappedResource(image, &flags, state, state, IID_PPV_ARGS(&w.wrapped));
+            D3D11_RENDER_TARGET_VIEW_DESC view = {Typed(d.Format), D3D11_RTV_DIMENSION_TEXTURE2DMS};
+            if (SUCCEEDED(hr)) hr = s_device->CreateRenderTargetView(w.wrapped, &view, &w.rtv);
+            Log("depth12: world image %p, %llux%u format %d, %u samples (%08lX)", image, d.Width, d.Height, d.Format, d.SampleDesc.Count, hr);
+            return w.rtv ? &w : nullptr;
+        }
         D3D12_HEAP_PROPERTIES heap = {D3D12_HEAP_TYPE_DEFAULT};
         D3D12_RESOURCE_DESC desc = d;
         desc.Flags = D3D12_RESOURCE_FLAG_NONE;
@@ -584,89 +713,199 @@ namespace Depth12
         return SUCCEEDED(hr) ? &w : nullptr;
     }
 
-    static void RunPass(WorldCopy& w)
+    static ID3D11Texture2D* s_resolved = nullptr;
+    static ID3D11Texture2D* Resolved(ID3D11Texture2D* image)
+    {
+        D3D11_TEXTURE2D_DESC d = {}, have = {};
+        image->GetDesc(&d);
+        if (s_resolved) s_resolved->GetDesc(&have);
+        d.Format = Typed(d.Format);
+        if (!s_resolved || have.Width != d.Width || have.Height != d.Height || have.Format != d.Format)
+        {
+            if (s_resolved) s_resolved->Release(), s_resolved = nullptr;
+            d.SampleDesc = {1, 0}, d.Usage = D3D11_USAGE_DEFAULT, d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET, d.CPUAccessFlags = d.MiscFlags = 0;
+            if (FAILED(s_device->CreateTexture2D(&d, nullptr, &s_resolved))) return nullptr;
+        }
+        s_context->ResolveSubresource(s_resolved, 0, image, 0, d.Format);
+        return s_resolved;
+    }
+    // `look` = the search: takes pixels of the image and leaves it as it is.
+    static void RunPass(WorldCopy& w, Pixels* look)
     {
         ID3D11Resource* resource = w.wrapped;
         s_on12->AcquireWrappedResources(&resource, 1);
-        const bool check = s_check.step == 0 && ++s_check.wait > 20;
-        if (check) s_check.Take(0, w.wrapped);
-        s_pass(w.wrapped);
-        if (check) s_check.Take(1, w.wrapped), s_check.step = 1;
+        ID3D11Texture2D* image = w.wrapped;
+        if (w.rtv) image = Resolved(w.wrapped);
+        if (look && image) look->Take(image);
+        else if (image)
+        {
+            const bool check = s_check.step == 0 && ++s_check.wait > 3;
+            if (check) s_check.image[0].Take(image);
+            s_pass(image);
+            if (check) s_check.image[1].Take(image), s_check.step = 1;
+            if (w.rtv) MotionBlur::Put(s_device, s_context, image, w.rtv);
+        }
         ReleaseFrame(s_on12); // the depth, if the pass took it
         s_on12->ReleaseWrappedResources(&resource, 1);
         s_context->Flush(); // submits now: behind the lists before the split, ahead of the UI's
     }
 
+    // The search is through: the last place that has the world but not the HUD yet, else the last one with the world.
+    static void Choose()
+    {
+        const Search::Found *best = nullptr, *withHud = nullptr;
+        int unclear = 0;
+        for (Search::Found& f : s_search.all)
+        {
+            if (!f.image.Read() || !f.frame.Read()) continue;
+            const float world = Pixels::World(f.image, f.frame), hud = Pixels::Hud(f.image, f.frame);
+            const bool bad = std::find(s_bad.begin(), s_bad.end(), f.place) != s_bad.end();
+            Log("depth12: place image %d.%d at %d.%d, before list %u: world %.3f, hotbar %.3f%s", static_cast<int>(f.place.image), f.place.nth, static_cast<int>(f.place.at), f.place.n, f.split, world, hud, bad ? " (didn't show)" : "");
+            if (world < 0.f) unclear++;
+            if (world < 0.93f || bad) continue;
+            const Search::Found*& to = hud < 0.97f ? best : withHud;
+            if (!to || f.split > to->split) to = &f;
+        }
+        s_hudInside = !best;
+        if (!best) best = withHud;
+        s_have = best != nullptr;
+        if (best) s_place = best->place, Log("depth12: world pass before list %u, image %d.%d%s", best->split, static_cast<int>(best->place.image), best->place.nth, s_hudInside ? " (the HUD is in it, or hidden)" : "");
+        const bool again = !s_have && unclear; // looking at plain sky: not a verdict
+        s_search.Restart();
+        if (!s_have && !again && ++s_search.rounds >= 3) s_fails = true, Log("depth12: no place for the world pass, the finished frame is blurred instead");
+        s_passes = std::max(s_passes, 1u);
+    }
+
     void Execute(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists, UINT backIndex, ExecuteFn execute)
     {
         if (!s_want || !s_pass || backIndex >= static_cast<UINT>(s_backCount)) return Forget(count, lists), execute(queue, count, lists);
-        // Lists with that depth view: the UI starts at the second. No second one = no UI this frame, or all in one list.
-        UINT second = count, first = count, seen = 0;
+        // Lists with that depth view: the first can be a single fullscreen draw, the UI starts at the second.
+        UINT cleared = 0; // the last list that starts by clearing the depth, behind the first of them
+        static std::vector<UINT> ui; // all of them (Present thread only, like the next)
+        static std::vector<Handover> handed;
+        ui.clear(), handed.clear();
         int firstDraws = 0;
         bool firstPresents = false;
-        static std::vector<Handover> handed; // Present thread only
-        handed.clear();
+        const bool tell = s_batchLog > 0 || (!s_have && !s_search.started);
         std::string uiLists;
         for (UINT i = 0; i < count; i++)
         {
-            bool presents = false;
-            const int draws = TakeUiDraws(lists[i], presents);
+            bool presents = false, clears = false;
+            const int draws = TakeUiDraws(lists[i], presents, clears);
             TakeHandovers(lists[i], i, &handed);
+            if (clears && !ui.empty()) cleared = i;
+            if ((draws || clears) && tell) { char t[32]; snprintf(t, sizeof t, " %u:%d%s%s", i, draws, presents ? "p" : "", clears ? "c" : ""); uiLists += t; }
             if (!draws) continue;
-            if (s_batchLog > 0 || s_tried != s_try) { char t[32]; snprintf(t, sizeof t, " %u:%d%s", i, draws, presents ? "p" : ""); uiLists += t; }
-            if (!seen++) first = i, firstDraws = draws, firstPresents = presents;
-            else if (second == count) second = i;
+            if (ui.empty()) firstDraws = draws, firstPresents = presents;
+            ui.push_back(i);
         }
-        if (!seen) return execute(queue, count, lists); // not the frame's own submit
-        s_unseen = 0;
+        if (ui.empty()) return execute(queue, count, lists); // not the frame's own submit
+        s_unseen = s_lost = 0;
         if (s_batchLog > 0) s_batchLog--, Log("batch: back %u, %u lists, ui lists%s", backIndex, count, uiLists.c_str());
         if (s_warmup > 0) return execute(queue, count, lists);
         if (s_needed && !s_needed()) { s_idle++; return execute(queue, count, lists); }
 
-        // Where to split, and on which image: the s_try-th from the end of those handed over before the UI's draws.
-        const bool noUi = second == count && firstDraws == 1 && !firstPresents;
-        const UINT last = second < count ? second : first;
-        ID3D12Resource* image = nullptr;
-        UINT split = count;
-        D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_RENDER_TARGET;
-        int nth = 0;
-        for (size_t k = handed.size(); k-- > 0 && !image;)
-        {
-            const Handover& h = handed[k];
-            if (h.afterUi || h.index > last || (h.drawn && h.index == last && !noUi)) continue;
-            if (nth++ != s_try) continue;
-            image = h.image, split = h.drawn ? h.index + 1 : h.index, state = h.drawn ? h.after : D3D12_RESOURCE_STATE_RENDER_TARGET;
-        }
-        if (!image && nth == s_try && firstDraws == 1 && (second < count || noUi)) image = s_backs[backIndex], split = noUi ? first + 1 : second;
-        if (s_tried != s_try)
-        {
-            s_tried = s_try;
-            std::string all;
-            for (const Handover& h : handed)
+        const UINT first = ui[0];
+        const bool noUi = ui.size() == 1 && firstDraws == 1 && !firstPresents;
+        const UINT last = ui.size() > 1 ? ui[1] : first;
+        // The nth image of a kind and the lists between which it is drawn to: split in (from, until].
+        struct Range { ID3D12Resource* image = nullptr; int from = -1; UINT until = 0; const Handover* over = nullptr; };
+        auto imageOf = [&](Place::Image kind, int nth) {
+            Range r;
+            if (kind == Place::Image::Back) { if (!nth) r.image = s_backs[backIndex], r.until = count - 1; }
+            else
             {
-                char t[64];
-                snprintf(t, sizeof t, " %u:%p/%d/%X%s%s", h.index, h.image, h.format, h.after, h.drawn ? "d" : "", h.afterUi ? "u" : "");
-                all += t;
+                ID3D12Resource* done[8] = {};
+                int n = 0;
+                for (size_t k = handed.size(); k-- > 0 && n < 8;)
+                {
+                    const Handover& h = handed[k];
+                    if (h.begins || std::find(done, done + n, h.image) != done + n) continue;
+                    const bool before = !(h.afterUi || h.index > last || (h.drawn && h.index == last && !noUi));
+                    if (kind == Place::Image::Before ? !before : h.index <= first) continue;
+                    done[n++] = h.image;
+                    if (n - 1 == nth) { r.image = h.image, r.until = h.index, r.over = &h; break; }
+                }
             }
-            Log("depth12: %u lists, ui%s; handed over%s", count, uiLists.c_str(), all.c_str());
-            Log("depth12: world pass before list %u on %p (%s, try %d)", split, image, !image ? "none left" : IsBack(image) ? "the back buffer" : "a target of the game", s_try);
+            for (const Handover& h : handed)
+                if (h.begins && h.image == r.image && h.index < r.until) r.from = static_cast<int>(h.index);
+            return r;
+        };
+        // Where a place is in this frame: false = nowhere.
+        auto find = [&](const Place& p, ID3D12Resource*& image, UINT& split, D3D12_RESOURCE_STATES& state) {
+            const Range r = imageOf(p.image, p.nth);
+            if (!r.image) return false;
+            image = r.image, state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            if (p.at == Place::At::Handover)
+            {
+                if (!r.over) return false;
+                split = r.over->drawn ? r.over->index + 1 : r.over->index, state = r.over->drawn ? r.over->after : state;
+                return true;
+            }
+            const int size = static_cast<int>(ui.size());
+            if (p.at == Place::At::Clear) split = cleared;
+            else if (const int k = p.at == Place::At::First ? p.n : size - p.n; k >= 0 && k < size) split = ui[k];
+            else if (k == size && noUi) split = first + 1;
+            else return false;
+            return split && r.from >= 0 && static_cast<int>(split) > r.from && split <= r.until;
+        };
+
+        Search::Found* look = nullptr;
+        Place place = s_place;
+        if (!s_have)
+        {
+            if (!s_search.started)
+            {
+                s_search.started = true;
+                std::string all;
+                for (const Handover& h : handed)
+                {
+                    char t[64];
+                    snprintf(t, sizeof t, " %u:%p/%d/%s%X%s%s", h.index, h.image, h.format, IsBack(h.image) ? "back " : "", h.begins ? 0xBE : h.after, h.drawn ? "d" : "", h.afterUi ? "u" : "");
+                    all += t;
+                }
+                Log("depth12: %u lists, ui%s; handed over%s", count, uiLists.c_str(), all.c_str());
+                auto add = [&](Place p) {
+                    Search::Found f;
+                    ID3D12Resource* image;
+                    D3D12_RESOURCE_STATES state;
+                    if (s_search.all.size() < 40 && find(p, image, f.split, state)) f.place = p, s_search.all.push_back(f);
+                };
+                for (int i = 0; i < 4; i++) add({Place::Image::Before, Place::At::Handover, i});
+                for (int i = 0; i < 4; i++)
+                {
+                    const Place::Image kind = i < 3 ? Place::Image::Later : Place::Image::Back;
+                    const int nth = i < 3 ? i : 0, size = static_cast<int>(ui.size());
+                    if (cleared) add({kind, Place::At::Clear, nth});
+                    // The world's lists change in number, so those near the end are counted from there.
+                    for (int k = 1; k < size + (noUi ? 1 : 0); k++)
+                        if (k >= size || ui[k] != cleared) add(k <= 2 || k < size / 2 ? Place{kind, Place::At::First, nth, k} : Place{kind, Place::At::Last, nth, size - k});
+                }
+            }
+            if (s_search.next < s_search.all.size()) look = &s_search.all[s_search.next++], place = look->place;
+            else if (s_search.wait < 0) s_search.wait = 0;
+            if (!look) return execute(queue, count, lists);
         }
-        WorldCopy* copy = image ? CopyOf(image, backIndex, state) : nullptr;
+        ID3D12Resource* image = nullptr;
+        UINT split = 0;
+        D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        WorldCopy* copy = find(place, image, split, state) ? CopyOf(image, backIndex, state) : nullptr;
         if (!copy)
         {
             s_skipped++;
-            if (++s_noPlace == 60) s_fails = true, Log("depth12: no place for the world pass, the finished frame is blurred instead");
+            if (!look && ++s_noPlace == 60) Log("depth12: that place is gone, looking again"), ForgetPlace();
             return execute(queue, count, lists);
         }
-        s_noPlace = 0;
+        s_noPlace = 0, s_passes++;
         ID3D12CommandList* out = copy->list[0];
         ID3D12CommandList* in = copy->list[1];
         if (split) execute(queue, split, lists);
-        execute(queue, 1, &out);
-        RunPass(*copy);
-        execute(queue, 1, &in);
+        if (out) execute(queue, 1, &out);
+        RunPass(*copy, look ? &look->image : nullptr);
+        if (in) execute(queue, 1, &in);
         if (split < count) execute(queue, count - split, lists + split);
-        (noUi ? s_noUi : s_withPass)++;
+        if (look) s_search.taken = true;
+        else (noUi ? s_noUi : s_withPass)++;
     }
 
     void Forget(UINT count, ID3D12CommandList* const* lists)
@@ -676,22 +915,35 @@ namespace Depth12
     }
     void CheckFrame(ID3D11Texture2D* frame)
     {
+        if (!s_have)
+        {
+            if (s_search.taken) s_search.taken = false, s_search.all[s_search.next - 1].frame.Take(frame);
+            if (s_search.wait >= 0 && ++s_search.wait > 5) Choose();
+            return;
+        }
+        static int withHud = 0;
+        if (!s_hudInside) withHud = 0;
+        else if (++withHud > 900) { withHud = 0, ForgetPlace(); return; } // the HUD was hidden then?
         const int visible = s_check.Frame(frame);
         if (visible < 0) return;
-        if (visible) { s_misses = 0, s_check.wait = -100; return; } // again later: the frame can change
+        if (visible) { s_misses = 0, s_check.wait = -20, s_bad.clear(); return; } // again later: the frame can change
         if (++s_misses < 2) return;
-        s_misses = 0, s_try++, s_check.told = -1;
+        Log("depth12: the blur isn't on the screen, looking for another place");
+        s_bad.push_back(s_place);
+        ForgetPlace();
+        s_check.told = -1;
     }
     bool WorldPassFails() { return s_fails; }
     void RetryWorldPass()
     {
-        if (s_fails.exchange(false)) s_try = s_misses = s_noPlace = 0, s_tried = s_check.told = -1;
+        if (s_fails.exchange(false)) s_bad.clear(), ForgetPlace(), s_check.told = -1;
     }
 
     void Shutdown()
     {
         s_want = false, s_pass = nullptr;
         ClearBackBuffers();
+        if (s_resolved) s_resolved->Release(), s_resolved = nullptr;
         DropWrapped();
         std::lock_guard lock(s_mutex);
         if (s_copy) s_copy->Release(), s_copy = nullptr;

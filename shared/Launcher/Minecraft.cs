@@ -19,6 +19,9 @@ internal static class Minecraft
 
     internal static string? Configs(Client client) => client.Gdk ? Path.Combine(client.DataDir, "configs") : LocalState(client, "configs");
 
+    /// <summary>Where the client keeps clawz.cfg and configs\; null while that isn't reachable.</summary>
+    internal static Func<Client, string?> SettingsFolder = client => client.Gdk ? client.DataDir : Path.GetDirectoryName(LocalState(client, "configs"));
+
     /// <summary>Null until the game has been opened once.</summary>
     internal static string? ResourcePacks(Client client)
     {

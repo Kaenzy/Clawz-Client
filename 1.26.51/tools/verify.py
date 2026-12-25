@@ -1,7 +1,7 @@
 """Checks what the client assumes about the game against the real 1.26.51.1 exe image and its PDB, offline:
 signatures (one match each, and the function they lead to), class offsets, vtable slots, ECS component
 hashes, option ids, the build's debug GUID. Exit code 1 when anything is wrong.
-  python -E tools/verify.py Windows_Client_26.51.pdb image.bin      (image.bin: tools/image.py)"""
+  python -E tools/verify.py <symbols.pdb> image.bin      (image.bin: tools/image.py)"""
 import glob, os, re, struct, sys
 import gamepdb
 

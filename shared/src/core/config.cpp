@@ -17,8 +17,12 @@ namespace
     ULONGLONG s_lastCheck = 0;
 
     // Saved configs (profiles).
-    std::string s_active, s_activeText; // active config's name and its module state as last loaded / saved
-    std::string s_undo, s_undoActive;   // state before the last load
+    std::string s_active;                // active config's name
+    uint32_t s_activeHash = 0;           // hash of the module state as it was last loaded / saved
+    std::string s_undo, s_undoActive;    // state before the last load
+    uint32_t s_undoHash = 0;
+    bool s_modifiedSaved = false;        // "unsaved changes", as saved: each version has its own hash
+    std::string s_shared; // id of the shared.cfg that is in these settings
     std::vector<Config::Profile> s_profiles;
     bool s_profilesStale = true;
     ULONGLONG s_profilesAt = 0, s_modifiedAt = 0;
@@ -31,6 +35,36 @@ namespace
         return s_path;
     }
 
+    uint32_t Hash(const std::string& text) // FNV-1a
+    {
+        uint32_t h = 2166136261u;
+        for (unsigned char c : text) h = (h ^ c) * 16777619u;
+        return h;
+    }
+
+    // What a value means, written behind it as "|kind": the launcher carries settings from one game version's client to
+    // another's, where a setting of the same name can have other choices, another unit or another type.
+    std::string Kind(const Setting& s)
+    {
+        switch (s.type)
+        {
+        case Setting::Type::Toggle: return "t";
+        case Setting::Type::Color: return "h";
+        case Setting::Type::Key: return "k";
+        case Setting::Type::Choice: return std::string("c:") + (s.choice >= 0 && s.choice < static_cast<int>(s.choices.size()) ? s.choices[s.choice] : "");
+        case Setting::Type::Slider: break;
+        }
+        // The unit: the format without its number ("%.1fx" and "%.2fx" are the same thing, "%.0f" and "%.0f%%" aren't).
+        std::string unit = "s:";
+        for (const char* f = s.format; *f; ++f)
+        {
+            if (*f != '%') { unit += *f; continue; }
+            if (f[1] == '%') { unit += *f++; continue; }
+            while (f[1] && !isalpha(static_cast<unsigned char>(*f))) ++f; // at the conversion's letter
+        }
+        return unit;
+    }
+
     // `profile` = modules only, for a saved config (no [client] section, no pinned flags).
     std::string Serialize(bool profile = false)
     {
@@ -39,7 +73,8 @@ namespace
         {
             out = "# " CLIENT_NAME " client settings\n[client]\n";
             Menu::WriteConfig(out);
-            if (!s_active.empty()) out += "activeConfig=" + s_active + "\n";
+            if (!s_active.empty()) out += "activeConfig=" + s_active + "\nactiveHash=" + std::to_string(s_activeHash) + "\nactiveModified=" + (Hash(Serialize(true)) != s_activeHash ? "1\n" : "0\n");
+            if (!s_shared.empty()) out += "shared=" + s_shared + "\n";
         }
         char line[256];
         for (Module* m : Modules::All())
@@ -56,13 +91,13 @@ namespace
             {
                 switch (s.type)
                 {
-                case Setting::Type::Toggle: snprintf(line, sizeof line, "set:%s=%d\n", s.name, s.on); break;
-                case Setting::Type::Slider: snprintf(line, sizeof line, "set:%s=%.3f\n", s.name, s.value); break;
-                case Setting::Type::Choice: snprintf(line, sizeof line, "set:%s=%d\n", s.name, s.choice); break;
-                case Setting::Type::Color: snprintf(line, sizeof line, "set:%s=%08X\n", s.name, s.color); break;
-                case Setting::Type::Key: snprintf(line, sizeof line, "set:%s=%d\n", s.name, s.key); break;
+                case Setting::Type::Toggle: snprintf(line, sizeof line, "set:%s=%d", s.name, s.on); break;
+                case Setting::Type::Slider: snprintf(line, sizeof line, "set:%s=%.3f", s.name, s.value); break;
+                case Setting::Type::Choice: snprintf(line, sizeof line, "set:%s=%d", s.name, s.choice); break;
+                case Setting::Type::Color: snprintf(line, sizeof line, "set:%s=%08X", s.name, s.color); break;
+                case Setting::Type::Key: snprintf(line, sizeof line, "set:%s=%d", s.name, s.key); break;
                 }
-                out += line;
+                out += line + ("|" + Kind(s) + "\n");
             }
             std::string extra;
             m->WriteExtra(extra);
@@ -78,8 +113,21 @@ namespace
         return nullptr;
     }
 
+    // A value that doesn't fit this version's setting is left out: the setting stays as it is.
     void ApplySetting(Setting& s, const char* v)
     {
+        if (const char* kind = strchr(v, '|'); kind++)
+        {
+            if (s.type == Setting::Type::Choice)
+            {
+                if (strncmp(kind, "c:", 2)) return;
+                for (size_t i = 0; i < s.choices.size(); ++i)
+                    if (!strcmp(s.choices[i], kind + 2)) s.choice = static_cast<int>(i);
+                return;
+            }
+            if (Kind(s) != kind) return;
+            if (const float f = static_cast<float>(atof(v)); s.type == Setting::Type::Slider && (f < s.min - 0.001f || f > s.max + 0.001f)) return;
+        }
         switch (s.type)
         {
         case Setting::Type::Toggle: s.on = atoi(v) != 0; s.anim = s.on ? 1.f : 0.f; break;
@@ -152,6 +200,9 @@ namespace
             {
                 if (!client) continue;
                 if (!strcmp(key, "activeConfig")) s_active = value;
+                else if (!strcmp(key, "activeHash")) s_activeHash = strtoul(value, nullptr, 10);
+                else if (!strcmp(key, "activeModified")) s_modifiedSaved = atoi(value) != 0;
+                else if (!strcmp(key, "shared")) s_shared = value;
                 else Menu::ReadConfig(key, value);
                 continue;
             }
@@ -270,10 +321,10 @@ namespace Config
     bool SaveProfile(const std::string& name)
     {
         if (!ValidName(name)) return false;
-        std::string text = Serialize(true);
+        const std::string text = Serialize(true);
         if (!WriteFile(ProfilePath(name), "# " CLIENT_NAME " config: " + name + "\n" + text)) return false;
         s_active = name;
-        s_activeText = std::move(text);
+        s_activeHash = Hash(text);
         s_modified = false;
         s_profilesStale = true;
         Log("config: saved \"%s\"", name.c_str());
@@ -286,12 +337,11 @@ namespace Config
         if (!ValidName(name) || !ReadFile(ProfilePath(name), text)) return false;
         s_undo = Serialize(true);
         s_undoActive = s_active;
+        s_undoHash = s_activeHash;
         const int sections = ApplyText(text, false, true, false);
         s_active = name;
-        s_activeText = Serialize(true);
+        s_activeHash = Hash(Serialize(true)); // the file stays as it is: it can hold more than this version knows
         s_modified = false;
-        // Imported / older files: rewrite in the current format, so "unsaved changes" compares like with like.
-        if (Body(text) != s_activeText) WriteFile(ProfilePath(name), "# " CLIENT_NAME " config: " + name + "\n" + s_activeText);
         Log("config: loaded \"%s\" (%d modules)", name.c_str(), sections);
         return true;
     }
@@ -299,7 +349,7 @@ namespace Config
     bool DeleteProfile(const std::string& name)
     {
         if (!ValidName(name) || !DeleteFileW(ProfilePath(name).c_str())) return false;
-        if (s_active == name) s_active.clear(), s_activeText.clear();
+        if (s_active == name) s_active.clear();
         s_profilesStale = true;
         return true;
     }
@@ -330,7 +380,7 @@ namespace Config
         if (now - s_modifiedAt > 400)
         {
             s_modifiedAt = now;
-            s_modified = Serialize(true) != s_activeText;
+            s_modified = Hash(Serialize(true)) != s_activeHash;
         }
         return s_modified;
     }
@@ -383,11 +433,8 @@ namespace Config
         if (s_undo.empty()) return;
         ApplyText(s_undo, false, true, false);
         s_active = s_undoActive;
+        s_activeHash = s_undoHash;
         s_undo.clear();
-        // Back to the earlier config: compare against its file again.
-        std::string text;
-        if (!s_active.empty() && ReadFile(ProfilePath(s_active), text)) s_activeText = Body(text);
-        else s_activeText = Serialize(true);
         s_modifiedAt = 0;
     }
 }
@@ -396,18 +443,28 @@ namespace Config
 {
     void Load()
     {
-        std::string text;
-        if (!ReadFile(Path(), text))
+        std::string text, shared, saved;
+        const bool own = ReadFile(Path(), text);
+        // The settings of the other versions, from the launcher ("# <id>" first). Each file counts once.
+        const std::wstring sharedPath = Directory() + L"shared.cfg";
+        const bool take = ReadFile(sharedPath, shared) && shared.rfind("# ", 0) == 0 && shared.rfind("# taken", 0) != 0;
+        if (take) text += "\n" + shared + "\n[client]\nshared=" + shared.substr(2, shared.find_first_of("\r\n") - 2) + "\n";
+        if (text.empty())
         {
             Log("config: no saved settings yet");
             return;
         }
         const int sections = ApplyText(text, true, false, true);
-        s_lastSaved = Serialize();
-        // What the active config looks like on disk, for "unsaved changes".
-        std::string saved;
-        if (!s_active.empty() && ReadFile(ProfilePath(s_active), saved)) s_activeText = Body(saved);
-        else s_active.clear();
+        if (s_active.empty() || !ReadFile(ProfilePath(s_active), saved)) s_active.clear();
+        else if (take || !s_activeHash) s_activeHash = Hash(Serialize(true)) ^ (take && s_modifiedSaved); // from another version, or an older client
+        if (own) s_lastSaved = text; // written again when that isn't the current format
+        if (take)
+        {
+            // Back to the launcher: what this version made of them. Only what differs from that later was changed here.
+            Save();
+            WriteFile(sharedPath, "# taken\n" + Serialize());
+            Log("config: with the settings of the other versions");
+        }
         Log("config: loaded %d modules from %ls%s%s", sections, Path().c_str(), s_active.empty() ? "" : ", active config ", s_active.c_str());
     }
 
@@ -418,7 +475,7 @@ namespace Config
         // Write to a temp file and swap, so a crash mid-write never leaves a broken config.
         std::wstring tmp = Path() + L".tmp";
         FILE* f = nullptr;
-        if (_wfopen_s(&f, tmp.c_str(), L"w") || !f) return;
+        if (_wfopen_s(&f, tmp.c_str(), L"wb") || !f) return;
         fputs(text.c_str(), f);
         fclose(f);
         if (MoveFileExW(tmp.c_str(), Path().c_str(), MOVEFILE_REPLACE_EXISTING)) s_lastSaved = std::move(text);

@@ -129,9 +129,12 @@ def blur(part, out):
         host.mode("ui", 0, 0), check("natural-still", 40)
     else:
         host.mode("noui"), check("noui", 2, 35, ui=False)
-        host.mode("merged"), check("merged", 2, 35)
-        host.mode("target", wait=1), check("ui-on-target", 2, 35)  # the UI has a target of its own, put on the back buffer afterwards
-        host.mode("repaint", wait=1), check("repaint", 2, 35)  # the real game: the UI's list paints the world again before the UI
+        host.mode("merged", wait=2), check("merged", 2, 35)
+        host.mode("target", wait=2), check("ui-on-target", 2, 35)  # the UI has a target of its own, put on the back buffer afterwards
+        host.mode("repaint", wait=2), check("repaint", 2, 35)  # the real game: the UI's list paints the world again before the UI
+        host.mode("layers", wait=3), check("layers", 2, 35)  # 1.26.51: world and UI in several lists on one target
+        host.mode("layers2", wait=3), check("layers-no-clear", 2, 35)
+        host.mode("msaa", wait=6), check("anti-aliasing", 2, 35)
         host.mode("resize", wait=1), check("resized", 2, 35)
         host.mode("resize", wait=1), check("resized-back", 2, 35)
         host.mode("direct", wait=6), check("direct", 2, 45, ui=False)  # no image of the world: the finished frame is blurred
@@ -142,7 +145,7 @@ def blur(part, out):
     host.page("blurstats", 0.3)
     code = host.close()
     log, hl = host.log(), host.text("host.log")
-    print("\n".join(l for l in log.splitlines() if any(k in l for k in ("blurstats:", "no place", "world pass before", "the screen is", "no place for", "FAIL", "watchdog"))))
+    print("\n".join(l for l in log.splitlines() if any(k in l for k in ("blurstats:", "no place", "place image", "that place", "on the screen, looking", "isn.t on the screen", "world pass before", "the screen is", "FAIL", "watchdog"))))
     print("\n".join(l for l in hl.splitlines() if not l.startswith("mode")))
     bad += code != 0 or "severity" in hl or "client unloaded" not in hl
     print(f"{part}: exit {code}; {'ALL OK' if not bad else str(bad) + ' BAD'}")

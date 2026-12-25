@@ -4,7 +4,8 @@
 // chain's depth view, submitted together right before Present. Loads a version's bin\Clawz126*-host.dll (build.bat host).
 // Driven by hosttest.py: "host.cmd" in the data folder holds "<mode> <yaw deg/s> <forward blocks/s>";
 // modes: ui, noui, merged (world and UI in one list), target (UI on a target that is then drawn on the back buffer),
-// repaint (like the real game: the UI's list paints the world once more first), direct (the world straight on the back buffer), quit; once: resize, size (window and picture), picture (only that),
+// repaint (like the real game: the UI's list paints the world once more first), direct (the world straight on the back buffer),
+// layers / layers2 (1.26.51: world and UI in several lists on one target that the last list puts on the back buffer; with / without a depth clear before the UI), msaa (1.26.51 with anti-aliasing: the same on a multisampled image that is resolved onto the back buffer), quit; once: resize, size (window and picture), picture (only that),
 // chain (a new swap chain on the same window), all three "<mode> <w> <h>", window (a second window that presents too). D3D12 debug messages go to host.log.
 #include <windows.h>
 #include <d3d12.h>
@@ -61,7 +62,7 @@ struct Constants { float right[4], up[4], fwd[4], pos[4], proj[4], rect[4], colo
 static ID3D12Device* dev;
 static ID3D12CommandQueue* queue;
 static IDXGISwapChain3* swap;
-static ID3D12Resource *backs[3], *worldColor, *worldDepth, *depthCopy, *uiDepth, *uiColor;
+static ID3D12Resource *backs[3], *worldColor, *worldDepth, *depthCopy, *uiDepth, *uiColor, *msColor, *msDepth;
 static ID3D12DescriptorHeap *rtvHeap, *dsvHeap, *srvHeap;
 static UINT W = 1920, H = 1009, rtvStep, dsvStep;
 static int worldDsv = 0, uiDsv = 1; // slots; they swap on a resize: the game's targets can get each other's old slot too
@@ -69,10 +70,10 @@ constexpr D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_
 
 static D3D12_CPU_DESCRIPTOR_HANDLE Rtv(int i) { auto h = rtvHeap->GetCPUDescriptorHandleForHeapStart(); h.ptr += i * rtvStep; return h; }
 static D3D12_CPU_DESCRIPTOR_HANDLE Dsv(int i) { auto h = dsvHeap->GetCPUDescriptorHandleForHeapStart(); h.ptr += i * dsvStep; return h; }
-static ID3D12Resource* Texture(DXGI_FORMAT f, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state, DXGI_FORMAT clear)
+static ID3D12Resource* Texture(DXGI_FORMAT f, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state, DXGI_FORMAT clear, UINT samples = 1)
 {
     D3D12_HEAP_PROPERTIES heap = {D3D12_HEAP_TYPE_DEFAULT};
-    D3D12_RESOURCE_DESC d = {D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, W, H, 1, 1, f, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, flags};
+    D3D12_RESOURCE_DESC d = {D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, W, H, 1, 1, f, {samples, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, flags};
     D3D12_CLEAR_VALUE c = {clear};
     if (flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) c.DepthStencil.Depth = 1.f;
     ID3D12Resource* r = nullptr;
@@ -87,9 +88,14 @@ static void CreateTargets()
     depthCopy = Texture(DXGI_FORMAT_R24G8_TYPELESS, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, kRead, DXGI_FORMAT_D24_UNORM_S8_UINT);
     uiDepth = Texture(DXGI_FORMAT_R24G8_TYPELESS, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE, DXGI_FORMAT_D24_UNORM_S8_UINT);
     uiColor = Texture(DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, DXGI_FORMAT_R8G8B8A8_UNORM);
+    msColor = Texture(DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_RESOLVE_SOURCE, DXGI_FORMAT_R8G8B8A8_UNORM, 4);
+    msDepth = Texture(DXGI_FORMAT_R24G8_TYPELESS, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE, DXGI_FORMAT_D24_UNORM_S8_UINT, 4);
+    for (int i = 5; i < 8; i++) dev->CreateRenderTargetView(msColor, nullptr, Rtv(i)); // the game has a view of it per frame in flight
     dev->CreateRenderTargetView(worldColor, nullptr, Rtv(3));
     dev->CreateRenderTargetView(uiColor, nullptr, Rtv(4));
     D3D12_DEPTH_STENCIL_VIEW_DESC dd = {DXGI_FORMAT_D24_UNORM_S8_UINT, D3D12_DSV_DIMENSION_TEXTURE2D};
+    const D3D12_DEPTH_STENCIL_VIEW_DESC md = {DXGI_FORMAT_D24_UNORM_S8_UINT, D3D12_DSV_DIMENSION_TEXTURE2DMS};
+    dev->CreateDepthStencilView(msDepth, &md, Dsv(2));
     dev->CreateDepthStencilView(worldDepth, &dd, Dsv(worldDsv));
     dev->CreateDepthStencilView(uiDepth, &dd, Dsv(uiDsv));
     auto srv = srvHeap->GetCPUDescriptorHandleForHeapStart();
@@ -131,9 +137,9 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
     IDXGISwapChain1 *swap1 = nullptr, *second = nullptr;
     CHECK(factory->CreateSwapChainForHwnd(queue, wnd, &sd, nullptr, nullptr, &swap1));
     CHECK(swap1->QueryInterface(IID_PPV_ARGS(&swap)));
-    D3D12_DESCRIPTOR_HEAP_DESC hd = {D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 5};
+    D3D12_DESCRIPTOR_HEAP_DESC hd = {D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 8};
     CHECK(dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&rtvHeap)));
-    hd = {D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2};
+    hd = {D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 3};
     CHECK(dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&dsvHeap)));
     hd = {D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
     CHECK(dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&srvHeap)));
@@ -156,8 +162,8 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
         return b;
     };
     ID3DBlob* vs = shader("vs", "vs_5_0");
-    ID3D12PipelineState *psoWorld, *psoBlit, *psoUi;
-    auto pso = [&](const char* entry, bool depthWrite, bool blend, ID3D12PipelineState** out) {
+    ID3D12PipelineState *psoWorld, *psoBlit, *psoUi, *msWorld, *msUi;
+    auto pso = [&](const char* entry, bool depthWrite, bool blend, ID3D12PipelineState** out, UINT samples = 1) {
         ID3DBlob* ps = shader(entry, "ps_5_0");
         D3D12_GRAPHICS_PIPELINE_STATE_DESC p = {};
         p.pRootSignature = root;
@@ -168,10 +174,10 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
         p.RasterizerState = {D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_NONE};
         p.DepthStencilState.DepthEnable = depthWrite, p.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL, p.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
         p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-        p.NumRenderTargets = 1, p.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM, p.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT, p.SampleDesc = {1, 0};
+        p.NumRenderTargets = 1, p.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM, p.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT, p.SampleDesc = {samples, 0};
         CHECK(dev->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(out)));
     };
-    pso("world", true, false, &psoWorld), pso("blit", false, false, &psoBlit), pso("ui", false, true, &psoUi);
+    pso("world", true, false, &psoWorld), pso("blit", false, false, &psoBlit), pso("ui", false, true, &psoUi), pso("world", true, false, &msWorld, 4), pso("ui", false, true, &msUi, 4);
 
     constexpr int kLists = 5, kFrames = 3;
     ID3D12CommandAllocator* alloc[kFrames][kLists];
@@ -223,7 +229,7 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
         {
             waitFor(value);
             for (auto& b : backs) b->Release();
-            worldColor->Release(), worldDepth->Release(), depthCopy->Release(), uiDepth->Release(), uiColor->Release();
+            worldColor->Release(), worldDepth->Release(), depthCopy->Release(), uiDepth->Release(), uiColor->Release(), msColor->Release(), msDepth->Release();
             if (mode == "resize") W = W == 1920 ? 1280 : 1920, H = H == 1009 ? 720 : 1009;
             else W = UINT(yawRate), H = UINT(forward), yawRate = forward = 0.f;
             if (size || chain) SetWindowPos(wnd, nullptr, 0, 0, W, H, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -295,6 +301,7 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
             list[i]->DrawInstanced(4, 1, 0, 0);
         };
         const float w = float(W), h = float(H);
+        const float mid = floorf(h / 2); // the crosshair on whole pixels: anti-aliased otherwise
         begin(0, 3, worldDsv);
         barrier(0, worldColor, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
         draw(0, psoWorld, 0, 0, w, h);
@@ -305,26 +312,41 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
         list[0]->CopyResource(depthCopy, worldDepth);
         barrier(0, depthCopy, D3D12_RESOURCE_STATE_COPY_DEST, kRead);
         barrier(0, worldDepth, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-        const bool target = mode == "target";
-        const int on = target ? 4 : bi;
-        begin(1, on, uiDsv);
-        barrier(1, backs[bi], D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        const bool msaa = mode == "msaa", layers = msaa || mode == "layers" || mode == "layers2", target = mode == "target" || (layers && !msaa);
+        const int on = msaa ? 5 + bi : target ? 4 : bi, z = msaa ? 2 : uiDsv;
+        ID3D12PipelineState *world = msaa ? msWorld : psoWorld, *hud = msaa ? msUi : psoUi;
+        begin(1, on, z);
+        if (msaa) barrier(1, msColor, D3D12_RESOURCE_STATE_RESOLVE_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if (!layers) barrier(1, backs[bi], D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
         if (target) barrier(1, uiColor, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
         if (repaint) barrier(1, worldColor, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-        if (direct) list[1]->ClearDepthStencilView(Dsv(uiDsv), D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
-        draw(1, direct ? psoWorld : psoBlit, 0, 0, w, h);
+        if (direct || layers) list[1]->ClearDepthStencilView(Dsv(z), D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
+        draw(1, direct || layers ? world : psoBlit, 0, 0, w, h);
         const bool merged = mode == "merged" || direct;
-        begin(2, on, uiDsv), begin(3, on, uiDsv);
+        begin(2, on, z), begin(3, on, z);
         if (repaint) draw(2, psoBlit, 0, 0, w, h);
+        if (layers)
+        {
+            for (int i = 0; i < 3; i++) list[2]->ClearDepthStencilView(Dsv(z), D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr), draw(2, world, 0, 0, w, h);
+            if (mode != "layers2") list[3]->ClearDepthStencilView(Dsv(z), D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
+        }
         if (mode != "noui")
         {
-            const int a = merged ? 1 : 2, b = merged ? 1 : 3;
-            draw(a, psoUi, w / 2 - 10, h / 2 - 1, w / 2 + 10, h / 2 + 1, 1, 0, 1);     // crosshair
-            draw(a, psoUi, w / 2 - 1, h / 2 - 10, w / 2 + 1, h / 2 + 10, 1, 0, 1);
-            draw(a, psoUi, w / 2 - 200, h - 60, w / 2 + 200, h - 10, 1, 0, 1);         // opaque bar
-            draw(b, psoUi, 100, h / 2 - 150, 500, h / 2 + 150, 1, 0, 1, 0.5f);         // translucent panel
+            const int a = merged ? 1 : layers ? 3 : 2, b = merged ? 1 : 3;
+            draw(a, hud, w / 2 - 10, mid - 1, w / 2 + 10, mid + 1, 1, 0, 1);     // crosshair
+            draw(a, hud, w / 2 - 1, mid - 10, w / 2 + 1, mid + 10, 1, 0, 1);
+            draw(a, hud, w / 2 - 200, h - 60, w / 2 + 200, h - 10, 1, 0, 1);         // opaque bar
+            draw(b, hud, 100, h / 2 - 150, 500, h / 2 + 150, 1, 0, 1, 0.5f);         // translucent panel
         }
         begin(4, bi, -1);
+        if (layers && !msaa) barrier(4, backs[bi], D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if (msaa)
+        {
+            barrier(4, msColor, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+            barrier(4, backs[bi], D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RESOLVE_DEST);
+            list[4]->ResolveSubresource(backs[bi], 0, msColor, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+            barrier(4, backs[bi], D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_RESOURCE_STATE_PRESENT);
+        }
         if (target)
         {
             barrier(3, uiColor, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -333,7 +355,7 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
             list[4]->SetGraphicsRootDescriptorTable(1, srv);
             draw(4, psoBlit, 0, 0, w, h);
         }
-        barrier(4, backs[bi], D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
+        if (!msaa) barrier(4, backs[bi], D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
         ID3D12CommandList* all[kLists];
         for (int i = 0; i < kLists; i++) CHECK(list[i]->Close()), all[i] = list[i];
         queue->ExecuteCommandLists(kLists, all);

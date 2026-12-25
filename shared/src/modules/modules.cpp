@@ -171,8 +171,8 @@ namespace Modules
     void DrawHud(bool preview)
     {
         s_worldActive = s_worldDrawn;
-        // HUD elements belong under the game's screens, like its own HUD; only the watermark stays.
-        const bool covered = !preview && GameScreenOpen();
+        // HUD elements belong into a world and under the game's screens, like its own HUD; only the watermark stays.
+        const bool covered = !preview && HudHidden();
         s_worldDrawn = false;
         ImDrawList* dl = ImGui::GetBackgroundDrawList();
         const ImVec2 display = ImGui::GetIO().DisplaySize;

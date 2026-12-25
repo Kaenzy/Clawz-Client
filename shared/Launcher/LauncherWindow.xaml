@@ -54,6 +54,19 @@
     </Setter.Value>
    </Setter>
   </Style>
+  <Style x:Key="Switch" TargetType="CheckBox">
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="VerticalAlignment" Value="Center"/>
+   <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusOutline}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+    <Border x:Name="Track" Width="38" Height="22" CornerRadius="11" Background="#34303F" BorderBrush="#4B4558" BorderThickness="1">
+     <Ellipse x:Name="Knob" Width="14" Height="14" Fill="#BDB2D7" HorizontalAlignment="Left" Margin="3,0"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsChecked" Value="True"><Setter TargetName="Track" Property="Background" Value="#C9B9F7"/><Setter TargetName="Track" Property="BorderBrush" Value="#C9B9F7"/><Setter TargetName="Knob" Property="Fill" Value="#201B2A"/><Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style x:Key="VersionItem" TargetType="ComboBoxItem">
    <Setter Property="Foreground" Value="#F3F3F8"/>
    <Setter Property="Cursor" Value="Hand"/>
@@ -143,13 +156,28 @@
        <TextBlock x:Name="About" Foreground="#BFBCD0" TextWrapping="Wrap" Margin="0,3,0,0" FontSize="13"/>
       </StackPanel>
      </Border>
+     <Border x:Name="SyncCard" Background="#211F29" BorderBrush="#403B4A" BorderThickness="1" CornerRadius="12" Padding="16,11" Margin="0,12,0,0">
+      <DockPanel>
+       <CheckBox x:Name="SyncSwitch" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="SyncClick" AutomationProperties.Name="Same settings in all versions"/>
+       <ItemsControl x:Name="SyncChoice" DockPanel.Dock="Right" VerticalAlignment="Center" Focusable="False">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate><DataTemplate>
+         <Button Style="{StaticResource ButtonShape}" Height="28" Width="70" Margin="0,0,6,0" Background="#34303F" BorderBrush="#4B4558" BorderThickness="1" Foreground="#F3F3F8" FontSize="12" Click="SyncChoiceClick" Content="{Binding Folder}" AutomationProperties.Name="{Binding Folder}"/>
+        </DataTemplate></ItemsControl.ItemTemplate>
+       </ItemsControl>
+       <StackPanel VerticalAlignment="Center">
+        <TextBlock Text="Same settings in all versions" FontSize="14" FontWeight="SemiBold"/>
+        <TextBlock x:Name="SyncText" Foreground="#BFBCD0" FontSize="12" Margin="0,2,8,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+       </StackPanel>
+      </DockPanel>
+     </Border>
      <TextBlock x:Name="FolderHeading" Text="Folders" Foreground="#D3CEDF" FontSize="13" FontWeight="SemiBold" Margin="2,17,0,7" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
      <Border Background="#211F29" BorderBrush="#403B4A" BorderThickness="1" CornerRadius="12" Padding="5">
-      <StackPanel x:Name="FolderButtons">
+      <UniformGrid x:Name="FolderButtons" Rows="1">
        <Button x:Name="ConfigsFolder" Style="{StaticResource FolderShortcut}" Click="OpenFolderClick" Content="Configs" AutomationProperties.HelpText="Open saved Clawz configs"/>
-       <Button x:Name="PacksFolder" Style="{StaticResource FolderShortcut}" Margin="0,2" Click="OpenFolderClick" Content="Resource packs" AutomationProperties.HelpText="Open Minecraft resource packs"/>
+       <Button x:Name="PacksFolder" Style="{StaticResource FolderShortcut}" Margin="2,0" Click="OpenFolderClick" Content="Resource packs" AutomationProperties.HelpText="Open Minecraft resource packs"/>
        <Button x:Name="ExtraFolder" Style="{StaticResource FolderShortcut}" Click="OpenFolderClick" Content="Settings and log"/>
-      </StackPanel>
+      </UniformGrid>
      </Border>
      <TextBlock x:Name="LinkHeading" Text="Links" Foreground="#D3CEDF" FontSize="13" FontWeight="SemiBold" Margin="2,14,0,7" AutomationProperties.LiveSetting="Polite"/>
      <Border Background="#211F29" BorderBrush="#403B4A" BorderThickness="1" CornerRadius="12" Padding="5">

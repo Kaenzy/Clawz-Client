@@ -224,7 +224,7 @@ namespace Modules
     // Supplied by each version (registry.cpp).
     void EngineFrame();    // after every module's OnFrame
     void EngineShutdown(); // after the modules are gone
-    bool GameScreenOpen(); // a game screen is open that belongs above the HUD
+    bool HudHidden();      // no world (main menu), or a game screen is open that belongs above the HUD
 
     // Memory helpers shared by modules.
     uint8_t* FindPattern(const char* signature);

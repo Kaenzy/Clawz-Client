@@ -128,5 +128,11 @@ namespace Modules
     uint8_t* FindPattern(const char* sig) { return Game::Find(sig); }
     void EngineFrame() {}
     void EngineShutdown() {}
-    bool GameScreenOpen() { return UiTree::GameScreenOpen(); }
+    bool HudHidden()
+    {
+#ifndef CLAWZ_HOST // the test host has no player
+        if (!Game::LocalPlayer()) return true; // the main menu's newer pages (Play) are no ScreenViews
+#endif
+        return UiTree::GameScreenOpen();
+    }
 }

@@ -9,7 +9,7 @@
 
 namespace
 {
-    // SerializedSkinImpl fields and Json::Value, from Windows_Client_26.51.pdb (tools/verify.py).
+    // SerializedSkinImpl fields and Json::Value, checked by tools/verify.py.
     constexpr uintptr_t kId = 0x0, kResourcePatch = Off::kSkinPatch, kGeometryName = Off::kSkinGeometryName, kImageWidth = Off::kSkinWidth,
                         kImageHeight = Off::kSkinHeight, kImageData = Off::kSkinData, kGeometry = Off::kSkinGeometry, kGeometryMutable = Off::kSkinGeometryMutable;
 

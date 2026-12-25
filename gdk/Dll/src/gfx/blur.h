@@ -22,6 +22,9 @@ namespace MotionBlur
     void ApplyCamera(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11Texture2D* backBuffer, const CameraParams& p);
     void ApplyClassic(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11Texture2D* backBuffer, float keep, float dt);
 
+    // Draws `image` onto a target of the same size, also a multisampled one.
+    void Put(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11Texture2D* image, ID3D11RenderTargetView* target);
+
     // Depth of this frame for the cinematic style (null = none): view depth = b / (depth - a).
     void SetDepth(ID3D11ShaderResourceView* depth, float a, float b);
 

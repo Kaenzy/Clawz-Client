@@ -1,0 +1,36 @@
+using System.IO;
+
+namespace ClawzLauncher;
+
+/// <summary>What the launcher remembers: %LOCALAPPDATA%\Clawz\launcher.cfg, one key=value per line.</summary>
+internal static class Preferences
+{
+    private static string FilePath => Path.Combine(Client.Root, "launcher.cfg");
+
+    /// <summary>The Minecraft version played last.</summary>
+    internal static string? LastVersion { get => Read("version"); set => Write("version", value); }
+    /// <summary>Same settings in all versions (SettingsSync).</summary>
+    internal static bool Sync { get => Read("sync") == "1"; set => Write("sync", value ? "1" : null); }
+    /// <summary>Why the last sync didn't work.</summary>
+    internal static string? SyncError { get => Read("syncError"); set => Write("syncError", value?.ReplaceLineEndings(" ")); }
+
+    private static string? Read(string key) => Lines().FirstOrDefault(line => line.StartsWith(key + "=", StringComparison.Ordinal))?[(key.Length + 1)..].Trim();
+
+    private static void Write(string key, string? value)
+    {
+        if (Read(key) == value) return;
+        var lines = Lines().Where(line => !line.StartsWith(key + "=", StringComparison.Ordinal));
+        try
+        {
+            Directory.CreateDirectory(Client.Root);
+            File.WriteAllLines(FilePath, (value == null ? lines : lines.Append(key + "=" + value)).ToList());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // only a convenience
+    }
+
+    private static string[] Lines()
+    {
+        try { return File.ReadAllLines(FilePath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
+    }
+}
