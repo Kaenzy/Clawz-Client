@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- bin\ClawzInjector.exe loads bin\Clawz.dll into the running 1.1.5 game. -->
+  <!-- bin\ClawzInjector.exe loads bin\Clawz115.dll into the running 1.1.5 game. -->
   <PropertyGroup>
     <AssemblyName>ClawzInjector</AssemblyName>
   </PropertyGroup>

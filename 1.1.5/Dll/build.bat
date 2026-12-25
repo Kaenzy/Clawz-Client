@@ -40,8 +40,8 @@ cl /nologo /O2 /MT /EHsc /std:c++20 /utf-8 /DNDEBUG /DNOMINMAX /DIMGUI_DEFINE_MA
   src\*.cpp src\core\*.cpp src\game\*.cpp src\gfx\*.cpp src\ui\*.cpp src\modules\*.cpp ^
   src\modules\hud\*.cpp src\modules\render\*.cpp src\modules\player\*.cpp src\modules\world\*.cpp src\modules\movement\*.cpp src\shaderpack\*.cpp ^
   %S%\core\*.cpp %S%\ui\*.cpp %S%\gfx\*.cpp %S%\modules\*.cpp %S%\modules\hud\*.cpp %S%\modules\player\*.cpp %S%\modules\world\*.cpp ^
-  obj\deps.lib obj\clawz.res obj\shadertools.lib /link /OUT:obj\Clawz.dll d3d11.lib dxgi.lib d3dcompiler.lib user32.lib runtimeobject.lib ole32.lib windowscodecs.lib winhttp.lib bcrypt.lib
+  obj\deps.lib obj\clawz.res obj\shadertools.lib /link /OUT:obj\Clawz115.dll d3d11.lib dxgi.lib d3dcompiler.lib user32.lib runtimeobject.lib ole32.lib windowscodecs.lib winhttp.lib bcrypt.lib
 if errorlevel 1 exit /b 1
 rem Linked to obj first, so a failed build keeps the last working DLL.
-move /Y obj\Clawz.dll ..\bin\Clawz.dll >nul || exit /b 1
+move /Y obj\Clawz115.dll ..\bin\Clawz115.dll >nul || exit /b 1
 if defined CLAWZ_DEFS (echo Dev build: debug channel and profiler included) else (echo Release build: no debug channel)

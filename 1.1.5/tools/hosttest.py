@@ -13,8 +13,8 @@ class Host:
         self.state = os.path.join(self.dir, "LocalState")
         os.makedirs(self.temp), os.makedirs(self.state)
         dll = os.path.join(self.dir, "Clawz-test.dll")
-        if b"clawz.page" not in open(os.path.join(ROOT, "bin", "Clawz.dll"), "rb").read(): raise SystemExit("bin\\Clawz.dll is a release build: run Dll\\build.bat dev first")
-        shutil.copy(os.path.join(ROOT, "bin", "Clawz.dll"), dll)
+        if b"clawz.page" not in open(os.path.join(ROOT, "bin", "Clawz115.dll"), "rb").read(): raise SystemExit("bin\\Clawz115.dll is a release build: run Dll\\build.bat dev first")
+        shutil.copy(os.path.join(ROOT, "bin", "Clawz115.dll"), dll)
         self.p = subprocess.Popen([os.path.join(ROOT, "bin", "clawz-hosttest.exe"), dll, str(seconds), GAME],
                                   env=dict(os.environ, TMP=self.temp, TEMP=self.temp), stdout=subprocess.PIPE, text=True)
         self.wait(lambda: "hooks installed" in self.log())
