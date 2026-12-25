@@ -1,0 +1,311 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
+
+namespace ClawzLauncher;
+
+/// <summary>One line of the version list.</summary>
+internal sealed class VersionEntry(Client client) : INotifyPropertyChanged
+{
+    private string state = "";
+
+    public Client Client => client;
+    public string Title => "Minecraft " + client.GameVersion;
+
+    /// <summary>What it takes to play it.</summary>
+    public string State
+    {
+        get => state;
+        set
+        {
+            state = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(State)));
+        }
+    }
+
+    /// <summary>The client's own version ("1.1.0").</summary>
+    public string ClientVersion
+    {
+        get
+        {
+            if (client.Version.Length != 0) return client.Version;
+            using var stream = typeof(VersionEntry).Assembly.GetManifestResourceStream("client.version");
+            return stream == null ? "?" : new StreamReader(stream).ReadToEnd().Trim();
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+}
+
+public partial class LauncherWindow : Window
+{
+    private List<Client> clients = [];
+    private List<VersionEntry> entries = [];
+    private bool fetched, fetching; // the newest list is here / on its way
+    private bool filling, picked; // the list is being filled / the user chose a version in this window
+    private string listError = ""; // why there is no list
+    private Installation installation = Installation.Read();
+    private bool launching, checking;
+    private string launchError = "";
+    private CancellationTokenSource? opening; // set while waiting for the game: closing the window is fine then
+
+    public LauncherWindow()
+    {
+        InitializeComponent();
+        ClientVersion.Text = "Launcher " + typeof(LauncherWindow).Assembly.GetName().Version?.ToString(3);
+        Home.ShowCat(white: true);
+        ShowClients(Catalog.Known());
+        Loaded += async (_, _) => await FetchAsync();
+        Activated += async (_, _) =>
+        {
+            if (!IsLoaded) return;
+            await RefreshAsync();
+            await FetchAsync();
+        };
+        MouseMove += (_, e) => Home.LookAt(e.GetPosition(Home));
+        MouseLeave += (_, _) => Home.Center();
+    }
+
+    /// <summary>Null while there is no list.</summary>
+    private VersionEntry? Selected => (VersionEntry?)Versions.SelectedItem;
+
+    private void ShowClients(List<Client> list)
+    {
+        string? keep = picked ? Selected?.Client.Game : LastVersion.Read();
+        filling = true;
+        clients = list;
+        entries = clients.ConvertAll(client => new VersionEntry(client) { State = installation.State(client) });
+        Versions.ItemsSource = entries;
+        Versions.IsEnabled = entries.Count != 0;
+        if (entries.Count != 0) Versions.SelectedIndex = clients.IndexOf(clients.Find(client => picked && client.Game == keep) ?? installation.Pick(clients, keep));
+        else ShowAbout();
+        filling = false;
+        ShowHome();
+    }
+
+    /// <summary>Gets the newest list once. If that didn't work: again when the window is activated, and every few seconds while there is none.</summary>
+    private async Task FetchAsync()
+    {
+        if (fetched || fetching || launching) return;
+        fetching = true;
+        try
+        {
+            var list = await Catalog.FetchAsync();
+            while (Versions.IsDropDownOpen) await Task.Delay(200);
+            if (!launching) // PlayClick gets it itself
+            {
+                fetched = true;
+                ShowClients(list);
+            }
+        }
+        catch (InvalidDataException ex) { listError = ex.Message; }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or OperationCanceledException)
+        {
+            listError = "The versions couldn’t be loaded. Check your internet connection.";
+        }
+        fetching = false;
+        if (launching) return;
+        ShowHome();
+        if (clients.Count != 0) return;
+        await Task.Delay(5000);
+        if (IsVisible) await FetchAsync();
+    }
+
+    private void DragHeader(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ButtonState == MouseButtonState.Pressed) DragMove();
+    }
+
+    private void CloseClick(object sender, RoutedEventArgs e) => Close();
+
+    /// <summary>Minecraft may have been installed, updated or switched meanwhile.</summary>
+    private async Task RefreshAsync()
+    {
+        if (checking || launching) return;
+        checking = true;
+        try { installation = await Task.Run(Installation.Read); }
+        finally { checking = false; }
+        foreach (var entry in entries) entry.State = installation.State(entry.Client);
+        if (!launching) ShowHome();
+    }
+
+    /// <summary>The hint and the Play button for the selected version.</summary>
+    private void ShowHome()
+    {
+        if (Selected is not VersionEntry selected)
+        {
+            ShowStatus(listError.Length != 0 ? listError : "Loading the versions…");
+            Play.IsEnabled = false;
+            return;
+        }
+        ShowStatus(launchError.Length != 0 ? launchError : installation.Hint(selected.Client, clients));
+        Play.IsEnabled = installation.CanPlay(selected.Client);
+    }
+
+    private void ShowStatus(string text)
+    {
+        Status.Text = text;
+        Status.Visibility = Home.Visibility == Visibility.Visible && text.Length != 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void VersionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (Selected is not VersionEntry selected) return;
+        picked |= !filling;
+        var client = selected.Client;
+        launchError = "";
+        Home.ShowCat(white: client.Gdk);
+        ShowAbout();
+        ExtraFolder.Content = Minecraft.ExtraFolderName(client);
+        ShowHome();
+    }
+
+    private void ShowAbout()
+    {
+        string from = Client.Embedded() != null ? "Your settings stay on your PC." : "Clawz comes from GitHub, your settings stay on your PC.";
+        About.Text = "Free, no account. " + from + (Selected is VersionEntry selected ? $"\nClawz {selected.ClientVersion} for Minecraft {selected.Client.GameVersion}" : "");
+    }
+
+    private string FolderTitle => Selected is VersionEntry selected ? "Folders of " + selected.Client.GameVersion : "Folders";
+
+    private void SettingsClick(object sender, RoutedEventArgs e)
+    {
+        if (launching) return;
+        Home.Visibility = HomeActions.Visibility = Status.Visibility = Visibility.Collapsed;
+        SettingsPanel.Visibility = SettingsHeader.Visibility = Visibility.Visible;
+        FolderHeading.Text = FolderTitle;
+        LinkHeading.Text = LinkTitle;
+        FolderButtons.IsEnabled = Selected != null;
+        Play.IsDefault = false;
+        Back.Focus();
+    }
+
+    private void BackClick(object sender, RoutedEventArgs e)
+    {
+        SettingsPanel.Visibility = SettingsHeader.Visibility = Visibility.Collapsed;
+        Home.Visibility = HomeActions.Visibility = Visibility.Visible;
+        ShowHome();
+        Play.IsDefault = true;
+        SettingsButton.Focus();
+    }
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && SettingsPanel.Visibility == Visibility.Visible)
+        {
+            BackClick(this, e);
+            e.Handled = true;
+        }
+        base.OnPreviewKeyDown(e);
+    }
+
+    private void OpenFolderClick(object sender, RoutedEventArgs e)
+    {
+        if (Selected?.Client is not Client client) return;
+        try
+        {
+            string? path = sender == ConfigsFolder ? Minecraft.Configs(client) : sender == PacksFolder ? Minecraft.ResourcePacks(client) : Minecraft.ExtraFolder(client);
+            if (path == null)
+            {
+                FolderHeading.Text = installation.IsActive(client) || client.Gdk ? $"Open Minecraft {client.GameVersion} once to set up its folders."
+                    : $"This folder only exists while {client.GameVersion} is the active version.";
+                return;
+            }
+            var folder = Directory.CreateDirectory(path);
+            var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+            using var process = Process.Start(new ProcessStartInfo(explorer) { UseShellExecute = false, ArgumentList = { folder.FullName } });
+            FolderHeading.Text = FolderTitle;
+        }
+        catch (Exception ex) when (ex is IOException or Win32Exception or UnauthorizedAccessException)
+        {
+            FolderHeading.Text = "Windows couldn’t open that folder.";
+        }
+    }
+
+    private const string LinkTitle = "Links";
+
+    private void OpenLinkClick(object sender, RoutedEventArgs e)
+    {
+        string link = sender == ClawzLink ? Catalog.Repository : "https://github.com/BedrockLauncher/BedrockLauncher/releases/latest";
+        try
+        {
+            using var browser = Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
+            LinkHeading.Text = LinkTitle;
+        }
+        catch (Win32Exception) { LinkHeading.Text = "Windows couldn’t open the link."; }
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (opening != null) opening.Cancel();
+        else if (launching) e.Cancel = true; // loading the client takes a moment
+    }
+
+    private void SetPlay(string text, bool enabled)
+    {
+        PlayText.Text = text;
+        PlayIcon.Visibility = text == "Play" ? Visibility.Visible : Visibility.Collapsed;
+        System.Windows.Automation.AutomationProperties.SetName(Play, text);
+        Play.IsEnabled = enabled;
+    }
+
+    private async void PlayClick(object sender, RoutedEventArgs e)
+    {
+        if (launching)
+        {
+            opening?.Cancel(); // the button says Cancel while it waits for Bedrock Launcher
+            return;
+        }
+        if (Selected?.Client is not Client client) return;
+        launching = true;
+        launchError = "";
+        LastVersion.Write(client.GameVersion);
+        Home.MotionEnabled = false;
+        Versions.IsEnabled = SettingsButton.IsEnabled = false;
+        SetPlay("Starting…", false);
+        ShowStatus("Checking Clawz…");
+        try
+        {
+            await Dispatcher.Yield(DispatcherPriority.Background); // repaint before Windows activates the game
+            opening = new CancellationTokenSource();
+            // Before the game: a failed download shouldn't leave it open without Clawz.
+            if (!fetched)
+            {
+                try { client = (await Catalog.FetchAsync()).Find(newest => newest.Game == client.Game) ?? client; }
+                catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or OperationCanceledException or InvalidDataException) { }
+            }
+            string dll = await Catalog.GetDllAsync(client, percent => ShowStatus($"Downloading Clawz… {percent}%"), opening.Token);
+            ShowStatus("Opening Minecraft…");
+            using Process game = await Minecraft.OpenAsync(client, () =>
+            {
+                SetPlay("Cancel", true);
+                ShowStatus(installation.NextStep(client));
+            }, opening.Token);
+            opening.Token.ThrowIfCancellationRequested();
+            opening = null;
+            SetPlay("Starting…", false);
+            ShowStatus("Loading Clawz…");
+            // A game that is already running is fine: a copy in it is taken out first (its settings are saved).
+            string? error = await Task.Run(() =>
+                Injector.IsLoaded(client, game, dll) ? null
+                : Injector.Inject(client, game, dll, _ => { }));
+            if (error != null) throw new InvalidOperationException(error);
+            launching = false;
+            Close();
+            return;
+        }
+        catch (OperationCanceledException) { } // Cancel, or the window was closed
+        catch (Exception ex) { launchError = ex.Message; }
+        opening = null;
+        launching = false;
+        Home.MotionEnabled = true;
+        Versions.IsEnabled = SettingsButton.IsEnabled = true;
+        SetPlay("Play", true);
+        await RefreshAsync();
+    }
+}

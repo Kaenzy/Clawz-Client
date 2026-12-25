@@ -1,0 +1,7 @@
+Built-in skybox images: Poly Haven (https://polyhaven.com), CC0 / public domain.
+  clouds.jpg   - kloofendal_48d_partly_cloudy_puresky (Greg Zaal)
+  sunset.jpg   - belfast_sunset_puresky
+  golden.jpg   - industrial_sunset_puresky
+  dusk.jpg     - qwantani_dusk_2_puresky
+  milkyway.jpg - qwantani_night_puresky (darkened, horizon lights removed)
+Tonemapped JPGs, resized to 4096x2048.

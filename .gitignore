@@ -1,0 +1,13 @@
+# Build output
+bin/
+obj/
+release/
+*.log
+__pycache__/
+1.1.5/tools/packtest/*.exe
+
+# Tokens: never commit
+secrets/
+
+# Shader pack for the offline checks (RENDERING.md)
+1.1.5/shaderdev/

@@ -1,0 +1,12 @@
+// Embedded resources (paths relative to Dll\, where build.bat runs rc). Built-in skybox images
+// (Poly Haven, CC0; see assets/skies/CREDITS.txt), loaded by gfx/sky.cpp by name.
+SKY_CLOUDS   RCDATA "assets/skies/clouds.jpg"
+SKY_SUNSET   RCDATA "assets/skies/sunset.jpg"
+SKY_GOLDEN   RCDATA "assets/skies/golden.jpg"
+SKY_DUSK     RCDATA "assets/skies/dusk.jpg"
+SKY_MILKYWAY RCDATA "assets/skies/milkyway.jpg"
+// Menu fonts: Geist and Geist Mono (Vercel, SIL Open Font License 1.1; see shared/assets/fonts/OFL.txt), loaded by ui/menu.cpp.
+FONT_REGULAR RCDATA "../../shared/assets/fonts/Geist-Regular.ttf"
+FONT_MEDIUM  RCDATA "../../shared/assets/fonts/Geist-Medium.ttf"
+FONT_SEMI    RCDATA "../../shared/assets/fonts/Geist-SemiBold.ttf"
+FONT_MONO    RCDATA "../../shared/assets/fonts/GeistMono-Medium.ttf"

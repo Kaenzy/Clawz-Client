@@ -1,0 +1,6 @@
+// Embedded resources (paths relative to gdk\Dll\, where build.bat runs rc). Menu fonts are shared with
+// the 1.1.5 client: Geist and Geist Mono (Vercel, SIL Open Font License 1.1; see shared/assets/fonts/OFL.txt).
+FONT_REGULAR RCDATA "../../shared/assets/fonts/Geist-Regular.ttf"
+FONT_MEDIUM  RCDATA "../../shared/assets/fonts/Geist-Medium.ttf"
+FONT_SEMI    RCDATA "../../shared/assets/fonts/Geist-SemiBold.ttf"
+FONT_MONO    RCDATA "../../shared/assets/fonts/GeistMono-Medium.ttf"

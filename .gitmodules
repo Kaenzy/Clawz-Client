@@ -1,0 +1,6 @@
+[submodule "shared/deps/imgui"]
+	path = shared/deps/imgui
+	url = https://github.com/ocornut/imgui.git
+[submodule "shared/deps/minhook"]
+	path = shared/deps/minhook
+	url = https://github.com/TsudaKageyu/minhook.git
