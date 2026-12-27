@@ -5,11 +5,14 @@
 <br><br>
 
 [![Download](https://img.shields.io/github/v/release/Kaenzy/Clawz-Client?style=for-the-badge&label=Download&color=A78BFA&labelColor=1C1B25)](https://github.com/Kaenzy/Clawz-Client/releases/latest)
-[![Discord](https://img.shields.io/badge/Discord-join-A78BFA?style=for-the-badge&labelColor=1C1B25&logo=discord&logoColor=white)](https://discord.gg/7mes2t2Sym)
 ![Minecraft](https://img.shields.io/badge/Minecraft-1.26.71_·_1.26.51_·_1.1.5-A78BFA?style=for-the-badge&labelColor=1C1B25)
 [![License](https://img.shields.io/badge/License-do_what_you_want-A78BFA?style=for-the-badge&labelColor=1C1B25)](LICENSE)
 
 <br>
+
+<a href="https://discord.gg/7mes2t2Sym"><img src="docs/discord.png" alt="Join the Discord" width="300"></a>
+
+<br><br>
 
 <img src="docs/menu.png" alt="The menu in the game" width="90%">
 
