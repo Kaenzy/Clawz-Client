@@ -124,7 +124,7 @@ namespace Theme
         return std::clamp(static_cast<int>(std::lround(s.value)), 0, n - 1);
     }
 
-    int ListRow(const char* id, const char* title, const char* desc, ImU32 dot, float& hover, float width, bool deletable)
+    int ListRow(const char* id, const char* title, const char* desc, ImU32 dot, float& hover, float width, bool deletable, bool editable)
     {
         Row r = BeginRow(id, width, hover, kListH, true, true);
         // Delete button on the right (faint until the row is hovered).
@@ -135,13 +135,18 @@ namespace Theme
         if (deletable)
             IconText(r.dl, {bp.x + bs * 0.5f, bp.y + bs * 0.5f}, 0xE74D /* trash */, 13.f,
                      Fade(overDelete ? kDanger : WithAlpha(kT3, 0.45f + 0.55f * hover)));
+        // Edit button left of it.
+        const float ex = bp.x - (editable ? 28.f : 0.f);
+        const bool overEdit = editable && r.hovered && !overDelete && ImGui::IsMouseHoveringRect({ex, r.mid - 15.f}, {ex + 28.f, r.mid + 15.f});
+        if (overEdit) r.dl->AddRectFilled({ex, r.mid - 15.f}, {ex + 28.f, r.mid + 15.f}, Fade(kS4), 8.f);
+        if (editable) IconText(r.dl, {ex + 14.f, r.mid}, 0xE70F /* pencil */, 13.f, Fade(overEdit ? kT1 : WithAlpha(kT3, 0.45f + 0.55f * hover)));
         // Colored dot, then the text block.
         const float dotX = r.p.x + kListPad + 5.f;
         r.dl->AddCircleFilled({dotX, r.mid}, 9.f, Fade(WithAlpha(dot, 0.16f)), 24);
         r.dl->AddCircleFilled({dotX, r.mid}, 4.5f, Fade(dot), 20);
-        ListText(r, dotX + 18.f, title, desc, (deletable ? bp.x : r.q.x - kListPad) - 10.f);
+        ListText(r, dotX + 18.f, title, desc, (editable ? ex : deletable ? bp.x : r.q.x - kListPad) - 10.f);
         if (!r.clicked) return 0;
-        return overDelete ? 2 : 1;
+        return overDelete ? 2 : overEdit ? 3 : 1;
     }
 
     int IconRow(const char* id, ImTextureID icon, const char* title, const char* desc, const unsigned* buttons, int count, bool active,

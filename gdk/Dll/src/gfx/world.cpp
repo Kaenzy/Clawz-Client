@@ -296,7 +296,7 @@ namespace World
 
     bool Installed() { return s_begin && s_color && s_vertex && s_renderMesh; }
 
-    void RenderLevel(void* levelRenderer, void* screen)
+    void RenderLevel(void* levelRenderer, void* screen, float zoomX, float zoomY)
     {
         uintptr_t lrp = 0;
         Vec3 origin{};
@@ -310,6 +310,7 @@ namespace World
         if (ci && Game::Read(ci + kMinecraftGame, game) && game && Game::Read(game + kGameRenderer, renderer) && renderer &&
             Game::Read(renderer + kViewMatrix, view) && Game::Read(renderer + kProjMatrix, proj))
         {
+            for (int i = 0; i < 4; ++i) proj[i * 4] *= zoomX, proj[i * 4 + 1] *= zoomY; // clip x and y
             std::lock_guard lock(s_camMutex);
             memcpy(s_view, view, sizeof view);
             memcpy(s_proj, proj, sizeof proj);

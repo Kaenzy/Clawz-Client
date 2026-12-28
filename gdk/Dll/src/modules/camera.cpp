@@ -26,12 +26,11 @@ namespace
     {
         s_renderThread = GetCurrentThreadId();
         oRenderLevel(levelRenderer, screenContext, a3);
-        World::RenderLevel(levelRenderer, screenContext);
         uintptr_t lrp = 0;
         float sx = 0.f, sy = 0.f;
         if (!Game::Read(reinterpret_cast<uintptr_t>(levelRenderer) + kLevelRendererPlayer, lrp) || !lrp || !Game::Read(lrp + kFovX, sx) ||
             !Game::Read(lrp + kFovY, sy) || sy <= 0.f || sx <= 0.f)
-            return;
+            return World::RenderLevel(levelRenderer, screenContext, 1.f, 1.f);
         s_lrp = lrp;
         float m[16] = {};
         for (int i = 0; i < 16; i++) Game::Read(lrp + kFovX + i * 4, m[i]);
@@ -49,8 +48,11 @@ namespace
         State::cameraFov = want;
         // x scale = y scale / aspect: Aspect Ratio stretches the world by projecting for another aspect.
         const float aspect = sy / sx, wantAspect = Camera::aspect ? Camera::aspect->FilterAspect(aspect) : aspect;
-        if (std::fabs(want - fov) < 0.001f && std::fabs(wantAspect - aspect) < 1e-5f) return;
-        const float k = std::tan(fov * 0.5f * kPi / 180.f) / std::tan(want * 0.5f * kPi / 180.f);
+        const bool change = std::fabs(want - fov) >= 0.001f || std::fabs(wantAspect - aspect) >= 1e-5f;
+        const float k = change ? std::tan(fov * 0.5f * kPi / 180.f) / std::tan(want * 0.5f * kPi / 180.f) : 1.f;
+        // The game's own copy of the projection keeps the old view: labels need to know what is really shown.
+        World::RenderLevel(levelRenderer, screenContext, change ? k * aspect / wantAspect : 1.f, k);
+        if (!change) return;
         Game::Write(lrp + kFovX, sy * k / wantAspect);
         Game::Write(lrp + kFovY, sy * k);
     }

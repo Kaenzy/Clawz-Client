@@ -26,8 +26,9 @@ namespace Theme
     void Section(const char* text);
     bool Button(const char* id, const char* label, unsigned icon, float width);
     // Row with a colored dot, title and description; returns 1 when the row is clicked, 2 when its
-    // delete button is clicked (only shown when `deletable`).
-    int ListRow(const char* id, const char* title, const char* desc, ImU32 dot, float& hover, float width, bool deletable = true);
+    // delete button is clicked (only shown when `deletable`), 3 when its edit button is (`editable`).
+    int ListRow(const char* id, const char* title, const char* desc, ImU32 dot, float& hover, float width, bool deletable = true,
+                bool editable = false);
     // Row with an image tile (0 = the title's first letter), title, description and small icon buttons
     // on the right (Segoe Fluent code points, 0 = empty slot). Returns -1, 0 = row clicked, i+1 = button i.
     int IconRow(const char* id, ImTextureID icon, const char* title, const char* desc, const unsigned* buttons, int count, bool active,

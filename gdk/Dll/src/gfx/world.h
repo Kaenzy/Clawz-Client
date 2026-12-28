@@ -31,7 +31,8 @@ namespace World
     bool Installed();
 
     // camera.cpp: renderLevel returned (render thread). Runs the modules' OnWorld().
-    void RenderLevel(void* levelRenderer, void* screenContext);
+    // zoomX / zoomY: how much Zoom, FOV Changer and Aspect Ratio enlarge this frame (1 = as the game has it).
+    void RenderLevel(void* levelRenderer, void* screenContext, float zoomX, float zoomY);
     // game.cpp: the client level ticked (client tick thread). Refreshes the actor list.
     void LevelTicked(void* level);
 
@@ -39,8 +40,9 @@ namespace World
     Vec3 Origin();      // render origin (camera position) of the last world frame
     float PartialTick(); // interpolation between ticks (0..1)
 
-    // Drawing: only inside Module::OnWorld. Colors are IM_COL32. Filled shapes are double-sided.
-    // `xray` = drawn over everything (no depth test).
+    // Drawing: only inside Module::OnWorld. Colors are IM_COL32. Filled shapes are double-sided, except
+    // `xray` ones (drawn over everything, no depth test): the game's material for them shows only the front,
+    // so turn them toward the camera (like Break Progress' edges).
     void Line(const Vec3& a, const Vec3& b, ImU32 color);
     void BoxOutline(const Vec3& min, const Vec3& max, ImU32 color);
     void Quad(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d, ImU32 color);

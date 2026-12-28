@@ -3,6 +3,7 @@
   python gdk/tools/hosttest.py <version> blur [shots dir]      the motion blur world pass: UI pixels, all styles, frame shapes, resize, unload
   python gdk/tools/hosttest.py <version> modules               every module's page and switch, and the saved config
   python gdk/tools/hosttest.py <version> resolution            the resolution changes while the menu is open: picture, cursor, dragging, new swap chain
+  python gdk/tools/hosttest.py <version> waypoints [shots dir] the waypoint editor: add by coordinates, rename, delete, by mouse and keyboard
   python gdk/tools/hosttest.py <version> unlock                Unlock FPS replaces the swap chain: picture, resizes, the game's next chain, unload
   python gdk/tools/hosttest.py <version> d3d11 <any of these except blur>   the same in a D3D11 game whose Windows has a broken d3d12.dll
   python gdk/tools/hosttest.py <version> d3d11 picture         there: our drawing leaves the game's picture alone, motion blur, unload
@@ -304,12 +305,11 @@ def clicks():
     return not (ok and keys)
 
 
-def resolution():
-    """What a player does after changing the resolution: the menu has to be drawn, whole, under the cursor, and draggable."""
+def window_mouse(host):
+    """mouse(message, x, y) posts a mouse message to the host's window."""
     import ctypes
     from ctypes import wintypes
     user = ctypes.windll.user32
-    host, bad = Host(), 0
     found = []
 
     @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
@@ -325,6 +325,14 @@ def resolution():
     def mouse(msg, x, y):
         user.PostMessageW(wintypes.HWND(window), msg, 0, (int(y) & 0xFFFF) << 16 | int(x) & 0xFFFF)
         time.sleep(0.06)
+
+    return mouse
+
+
+def resolution():
+    """What a player does after changing the resolution: the menu has to be drawn, whole, under the cursor, and draggable."""
+    host, bad = Host(), 0
+    mouse = window_mouse(host)
 
     def panel():
         host.page("panelpos", 0.1)
@@ -372,6 +380,45 @@ def resolution():
     hl = host.text("host.log")
     print("\n".join(l for l in host.log().splitlines() if "swap chain" in l or "watchdog" in l))
     bad += code != 0 or "client unloaded" not in hl
+    print(f"exit {code}; {'ALL OK' if not bad else str(bad) + ' BAD'}")
+    return bad
+
+
+def waypoints(out=None):
+    """The waypoint editor: add by coordinates, wrong input, rename, cancel, delete, with clicks and typing; then the saved file."""
+    host, bad = Host(), 0
+    mouse = window_mouse(host)
+
+    def click(x, y, wait=0.35):
+        mouse(0x200, x, y), mouse(0x200, x, y), mouse(0x201, x, y), mouse(0x202, x, y)
+        time.sleep(wait)
+
+    def field(text, end=9):  # the focused field's text is selected: typing replaces it; 9 = Tab, 13 = Enter, 27 = Esc
+        host.page("type:" + text, 0.25), host.page(f"press:{end}", 0.25)
+
+    def check(name, want):
+        nonlocal bad
+        got = host.text("clawz-waypoints.txt").split("\n")[:-1]
+        got = ["|".join(l.split("|")[:5]) for l in got]
+        bad += got != want
+        print(f"{'ok ' if got == want else 'BAD'} {name:22} {got}", flush=True)
+        if out:
+            host.shot(os.path.join(out, f"waypoints-{name.replace(' ', '-')}.png"))
+    if out:
+        os.makedirs(out, exist_ok=True)
+    add, row, pencil, trash = (1352, 589), 657, 1444, 1473
+    host.page("Waypoints", 0.8)
+    click(*add), field("Base"), field("-120"), field("64.5"), check("editor open", [])
+    field("", 13), check("Z missing", [])
+    field("-3000", 13), check("added", ["Base|-120|64|-3000|0"])
+    click(pencil, row), host.page("type:Ho", 0.2), host.page("char:124", 0.2), host.page("char:109", 0.2), host.page("char:101", 0.2), host.page("press:9", 0.25), field("7", 13), check("renamed and moved", ["Home|7|64|-3000|0"])
+    click(pencil, row), field("Other", 27), check("Esc", ["Home|7|64|-3000|0"])
+    click(pencil, row), check("editor in the list", ["Home|7|64|-3000|0"])
+    click(1349, 702), click(1418, 740)  # Nether, then Save (the page has scrolled to the whole editor)
+    check("dimension", ["Home|7|64|-3000|1"])
+    click(trash, row), check("deleted", [])
+    code = host.close()
+    bad += code != 0
     print(f"exit {code}; {'ALL OK' if not bad else str(bad) + ' BAD'}")
     return bad
 
@@ -590,6 +637,8 @@ if __name__ == "__main__":
         sys.exit(clicks())
     if sys.argv[1] == "resolution":
         sys.exit(resolution())
+    if sys.argv[1] == "waypoints":
+        sys.exit(waypoints(sys.argv[2] if len(sys.argv) > 2 else None))
     if sys.argv[1] == "unlock":
         sys.exit(unlock())
     if sys.argv[1] == "exit":

@@ -623,7 +623,7 @@ namespace Ui
         State::menuCenterY = center.y;
         if (s_tab != kSettingsTab) s_keybindsOpen = false;
         State::escapeInMenu = (windowLayout && s_moduleWindow) || s_keybindsOpen;
-        if (State::escapeInMenu && !State::bindingKey && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        if (State::escapeInMenu && !State::bindingKey && !State::textInput && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) // typing: Esc only leaves the field
         {
             if (s_keybindsOpen) s_keybindsOpen = false;
             else s_moduleWindow = false, s_picker = nullptr;
