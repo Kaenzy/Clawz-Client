@@ -4,7 +4,7 @@
 // scale +0x5C). Windows not divisible by twice the scale (e.g. 1920x1009 at 4 = 253 units = 1012 px) put
 // it off, and the texture's plus is centred on texel 7.5 of 16: measured 2 px left / 2.5 px up at 1009. While the game draws it, the UI world matrix (UI render context +0x10 =
 // ScreenContext, +0x18 -> matrix block, world stack deque like the hand pass) is translated by the
-// difference, so it's still the game's own (resource pack) texture and invert blend, exactly centred.
+// difference, so it's still the game's own (resource pack) texture and invert blend, centred to the pixel.
 #include "centercrosshair.h"
 #include "common.h"
 #include "uitree.h"
@@ -33,7 +33,11 @@ namespace
         return reinterpret_cast<float*>(top);
     }
 
-    // Exact centre minus where the game puts it, in GUI units.
+    // On whole pixels: with an odd window size the exact middle is half a pixel, the pixels' centres then lie right between two texels of
+    // the texture and single ones of them take the empty one (a hole in the bar, seen at 1920x1009).
+    float OnPixel(float units, float pixels) { return std::ceil(units * pixels - 0.51f) / pixels; }
+
+    // Centre minus where the game puts it, in GUI units.
     bool Offset(uintptr_t control, float& dx, float& dy)
     {
         uintptr_t gui = 0;
@@ -46,8 +50,9 @@ namespace
         const float gameX = static_cast<float>(static_cast<int>(units[0] * 0.5f - size[0] * 0.5f));
         const float gameY = static_cast<float>(static_cast<int>(units[1] * 0.5f - size[1] * 0.5f));
         // + half a unit: the vanilla cross_hair texture's plus is centred on texel 7.5 of 16, not 8.
-        dx = px[0] / scale / UiTree::HudStretch() * 0.5f - size[0] * 0.5f - gameX + 0.5f;
-        dy = px[1] / scale * 0.5f - size[1] * 0.5f - gameY + 0.5f;
+        const float wide = scale * UiTree::HudStretch(); // pixels per unit
+        dx = OnPixel(px[0] / wide * 0.5f - size[0] * 0.5f + 0.5f, wide) - gameX;
+        dy = OnPixel(px[1] / scale * 0.5f - size[1] * 0.5f + 0.5f, scale) - gameY;
         return std::fabs(dx) < 8.f && std::fabs(dy) < 8.f;
     }
 }

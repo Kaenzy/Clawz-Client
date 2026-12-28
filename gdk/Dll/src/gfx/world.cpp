@@ -124,7 +124,7 @@ namespace
     std::mutex s_camMutex;
     float s_view[16], s_proj[16];
     World::Vec3 s_origin{};
-    unsigned s_cameraFrame = 0;
+    std::atomic<unsigned> s_cameraFrame = 0;
     std::atomic<bool> s_haveCamera = false;
     std::atomic<ULONGLONG> s_lastFrame = 0;
     std::atomic<float> s_alpha = 1.f;
@@ -390,6 +390,18 @@ namespace World
         return true;
     }
 
+    unsigned CameraFrame() { return s_cameraFrame; }
+
+    void SpawnParticle(uintptr_t level, int type, const Vec3& at)
+    {
+        uintptr_t holder = 0, particles = 0, vtable = 0, instance = 0;
+        if (!level || !Game::Read(level + Off::kLevelParticles, holder) || !holder || !Game::Read(holder + 8, particles) || !particles ||
+            !Game::Read(particles, vtable) || !Game::Read(vtable + Off::kParticleInstance, instance) || !instance)
+            return;
+        const Vec3 speed{};
+        reinterpret_cast<void*(__fastcall*)(uintptr_t, int, const Vec3*, const Vec3*, int, const void*)>(instance)(particles, type, &at, &speed, 0, nullptr);
+    }
+
     bool Camera(float view[16], float proj[16], Vec3& position, unsigned& frame)
     {
 #ifdef CLAWZ_HOST
@@ -409,7 +421,7 @@ namespace World
     {
         if (!s_haveCamera) return false;
         std::lock_guard lock(s_camMutex);
-        a = -s_proj[10], b = s_proj[14]; // right-handed: depth = -m22 + m32 / distance
+        a = (1.f - s_proj[10]) * 0.5f, b = s_proj[14] * 0.5f; // the matrix is made for z -1..1 (OpenGL), the image has 0..1: depth = a + b / distance
         return b != 0.f;
     }
 

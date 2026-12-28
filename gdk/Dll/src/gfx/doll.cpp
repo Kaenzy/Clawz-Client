@@ -3,7 +3,11 @@
 #include "game.h"
 #include "menu.h"
 #include "state.h"
-#include <d3dcompiler.h>
+#include <d3d11.h>
+#include "doll_vs.h"
+#include "doll_ps.h"
+#include "doll_vsFull.h"
+#include "doll_psResolve.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -28,36 +32,6 @@ namespace
     }
 
     struct Vertex { float pos[3], uv[2], light, tint[4]; };
-
-    const char* kShader = R"hlsl(
-        Texture2D skin : register(t0);
-        Texture2DMS<float4> drawn : register(t1);
-        SamplerState nearest : register(s0);
-        struct V { float4 pos : SV_Position; float2 uv : UV; float light : LIGHT; float4 tint : TINT; };
-        V vs(float3 pos : POSITION, float2 uv : UV, float light : LIGHT, float4 tint : TINT)
-        {
-            V o;
-            o.pos = float4(pos, 1), o.uv = uv, o.light = light, o.tint = tint;
-            return o;
-        }
-        float4 ps(V i) : SV_Target
-        {
-            float4 c = skin.Sample(nearest, i.uv);
-            clip(c.a - 0.1); // see-through texels, like the game's alpha test
-            return float4(lerp(c.rgb * i.light, i.tint.rgb, i.tint.a), 1);
-        }
-        float4 vsFull(uint id : SV_VertexID) : SV_Position { return float4(float2((id << 1) & 2, id & 2) * float2(2, -2) + float2(-1, 1), 0, 1); }
-        // 4 samples -> color + coverage. Empty pixels next to the model take its color (alpha 0), so scaling the
-        // image leaves no dark edge.
-        float4 psResolve(float4 pos : SV_Position) : SV_Target
-        {
-            float4 sum = 0;
-            for (int s = 0; s < 4; ++s) sum += drawn.Load(int2(pos.xy), s);
-            if (sum.a > 0) return float4(sum.rgb / sum.a, sum.a * 0.25);
-            [loop] for (int i = 0; i < 9; ++i) sum += drawn.Load(int2(pos.xy) + int2(i % 3 - 1, i / 3 - 1), 0);
-            return float4(sum.rgb / max(sum.a, 1), 0);
-        }
-    )hlsl";
 
     ID3D11Device* s_device = nullptr;
     ID3D11DeviceContext* s_context = nullptr;
@@ -111,43 +85,27 @@ namespace
     {
         if (s_vs || s_failed || !s_device) return s_vs != nullptr;
         s_failed = true;
-        ID3DBlob* code[4]{};
-        const char* entries[4][2] = {{"vs", "vs_4_1"}, {"ps", "ps_4_1"}, {"vsFull", "vs_4_1"}, {"psResolve", "ps_4_1"}};
-        bool ok = true;
-        for (int i = 0; i < 4 && ok; ++i)
-        {
-            ID3DBlob* err = nullptr;
-            ok = SUCCEEDED(D3DCompile(kShader, strlen(kShader), "doll", nullptr, nullptr, entries[i][0], entries[i][1], D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code[i], &err));
-            if (!ok) Log("doll: shader %s failed: %s", entries[i][0], err ? static_cast<const char*>(err->GetBufferPointer()) : "?");
-            SafeRelease(err);
-        }
-        if (ok)
-        {
-            auto data = [&](int i) { return code[i]->GetBufferPointer(); };
-            auto size = [&](int i) { return code[i]->GetBufferSize(); };
-            s_device->CreatePixelShader(data(1), size(1), nullptr, &s_ps);
-            s_device->CreateVertexShader(data(2), size(2), nullptr, &s_vsFull);
-            s_device->CreatePixelShader(data(3), size(3), nullptr, &s_psResolve);
-            const D3D11_INPUT_ELEMENT_DESC in[] = {
-                {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, pos), D3D11_INPUT_PER_VERTEX_DATA, 0},
-                {"UV", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Vertex, uv), D3D11_INPUT_PER_VERTEX_DATA, 0},
-                {"LIGHT", 0, DXGI_FORMAT_R32_FLOAT, 0, offsetof(Vertex, light), D3D11_INPUT_PER_VERTEX_DATA, 0},
-                {"TINT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(Vertex, tint), D3D11_INPUT_PER_VERTEX_DATA, 0}};
-            s_device->CreateInputLayout(in, 4, data(0), size(0), &s_layout);
-            D3D11_SAMPLER_DESC sd{};
-            sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT, sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-            s_device->CreateSamplerState(&sd, &s_nearest);
-            D3D11_RASTERIZER_DESC rd{};
-            rd.FillMode = D3D11_FILL_SOLID, rd.CullMode = D3D11_CULL_NONE, rd.DepthClipEnable = TRUE, rd.MultisampleEnable = TRUE;
-            s_device->CreateRasterizerState(&rd, &s_raster);
-            D3D11_DEPTH_STENCIL_DESC dd{};
-            s_device->CreateDepthStencilState(&dd, &s_depthOff);
-            dd.DepthEnable = TRUE, dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL, dd.DepthFunc = D3D11_COMPARISON_LESS;
-            s_device->CreateDepthStencilState(&dd, &s_depthOn);
-            if (s_ps && s_vsFull && s_psResolve && s_layout && s_nearest && s_raster && s_depthOff && s_depthOn)
-                s_device->CreateVertexShader(data(0), size(0), nullptr, &s_vs);
-        }
-        for (ID3DBlob*& b : code) SafeRelease(b);
+        s_device->CreatePixelShader(doll_ps, sizeof(doll_ps), nullptr, &s_ps);
+        s_device->CreateVertexShader(doll_vsFull, sizeof(doll_vsFull), nullptr, &s_vsFull);
+        s_device->CreatePixelShader(doll_psResolve, sizeof(doll_psResolve), nullptr, &s_psResolve);
+        const D3D11_INPUT_ELEMENT_DESC in[] = {
+            {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, pos), D3D11_INPUT_PER_VERTEX_DATA, 0},
+            {"UV", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Vertex, uv), D3D11_INPUT_PER_VERTEX_DATA, 0},
+            {"LIGHT", 0, DXGI_FORMAT_R32_FLOAT, 0, offsetof(Vertex, light), D3D11_INPUT_PER_VERTEX_DATA, 0},
+            {"TINT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(Vertex, tint), D3D11_INPUT_PER_VERTEX_DATA, 0}};
+        s_device->CreateInputLayout(in, 4, doll_vs, sizeof(doll_vs), &s_layout);
+        D3D11_SAMPLER_DESC sd{};
+        sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT, sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        s_device->CreateSamplerState(&sd, &s_nearest);
+        D3D11_RASTERIZER_DESC rd{};
+        rd.FillMode = D3D11_FILL_SOLID, rd.CullMode = D3D11_CULL_NONE, rd.DepthClipEnable = TRUE, rd.MultisampleEnable = TRUE;
+        s_device->CreateRasterizerState(&rd, &s_raster);
+        D3D11_DEPTH_STENCIL_DESC dd{};
+        s_device->CreateDepthStencilState(&dd, &s_depthOff);
+        dd.DepthEnable = TRUE, dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL, dd.DepthFunc = D3D11_COMPARISON_LESS;
+        s_device->CreateDepthStencilState(&dd, &s_depthOn);
+        if (s_ps && s_vsFull && s_psResolve && s_layout && s_nearest && s_raster && s_depthOff && s_depthOn)
+            s_device->CreateVertexShader(doll_vs, sizeof(doll_vs), nullptr, &s_vs);
         s_failed = !s_vs;
         return s_vs != nullptr;
     }

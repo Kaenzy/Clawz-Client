@@ -1,6 +1,6 @@
 // Tab List: Java-style player list while a key is held (Tab), from the server's player list
 // (Game::PlayerList, Level +0x4E0): every listed player with their skin's face, also players out of
-// render distance (the list entry carries the skin). Character Creator skins have no classic face: plain head.
+// render distance (the list entry carries the skin).
 #include "common.h"
 #include "doll.h"
 #include "icons.h"
@@ -59,7 +59,8 @@ namespace
 
         ImVec2 OnHud(ImDrawList* dl, ImVec2 pos, bool preview) override
         {
-            const bool held = ((key && State::keyDown[key] && !State::open) || s_forceShow) && Game::LocalPlayer();
+            // Only in the world: Tab in the chat completes a name or command, in other screens it moves the focus.
+            const bool held = ((key && State::keyDown[key] && InWorldInput()) || s_forceShow) && Game::LocalPlayer();
             shownT = Approach(shownT, held ? 1.f : 0.f, held ? 12.f : 8.f);
             if (shownT <= 0.f && !preview) return {0, 0};
             const ULONGLONG now = GetTickCount64();

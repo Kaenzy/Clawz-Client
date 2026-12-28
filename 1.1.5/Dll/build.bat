@@ -11,7 +11,7 @@ set IMGUI=..\..\shared\deps\imgui
 set MH=..\..\shared\deps\minhook
 rem Each source folder is an include path (headers are included by name); new .cpp files in these
 rem folders are compiled automatically. File names must be unique across folders (one obj folder).
-set SRCDIRS=/Isrc /Isrc\core /Isrc\game /Isrc\gfx /Isrc\ui /Isrc\modules /Isrc\modules\hud /Isrc\shaderpack /Ideps\glslang /Ideps\spirv-cross ^
+set SRCDIRS=/Iobj\shaders /Isrc /Isrc\core /Isrc\game /Isrc\gfx /Isrc\ui /Isrc\modules /Isrc\modules\hud /Isrc\shaderpack /Ideps\glslang /Ideps\spirv-cross ^
   /I%S% /I%S%\core /I%S%\ui /I%S%\gfx /I%S%\modules /I%S%\modules\hud
 rem Client version shown in the menu (same version.txt the launcher and releases use).
 set CLAWZ_VERSION=dev
@@ -27,11 +27,15 @@ if not exist obj\shadertools.lib call "%~dp0build_shaderlibs.bat" || exit /b 1
 rem ImGui and MinHook never change: compiled once into obj\deps.lib (delete it to rebuild).
 if not exist obj\deps.lib (
   if not exist obj\deps mkdir obj\deps
-  cl /nologo /c /O2 /MT /EHsc /std:c++20 /utf-8 /DNDEBUG /DNOMINMAX /DIMGUI_DEFINE_MATH_OPERATORS /W3 /MP6 /I%IMGUI% /I%IMGUI%\backends /I%MH%\include /Foobj\deps\ ^
+  cl /nologo /DD3DCompile=ClawzCompile /c /O2 /MT /EHsc /std:c++20 /utf-8 /DNDEBUG /DNOMINMAX /DIMGUI_DEFINE_MATH_OPERATORS /W3 /MP6 /I%IMGUI% /I%IMGUI%\backends /I%MH%\include /Foobj\deps\ ^
     %IMGUI%\imgui.cpp %IMGUI%\imgui_draw.cpp %IMGUI%\imgui_tables.cpp %IMGUI%\imgui_widgets.cpp %IMGUI%\backends\imgui_impl_dx11.cpp ^
     %MH%\src\buffer.c %MH%\src\hook.c %MH%\src\trampoline.c %MH%\src\hde\hde64.c || exit /b 1
   lib /nologo /OUT:obj\deps.lib obj\deps\*.obj || exit /b 1
 )
+rem The shared code's shaders are compiled here; this version's own ones and shader packs still use Windows' D3DCOMPILER_47.dll.
+call ..\..\shared\shaders.bat %S%\gfx\backdrop.hlsl obj\shaders vs:vs_4_0 psDown:ps_4_0 psBlur:ps_4_0 psComposite:ps_4_0 || exit /b 1
+call ..\..\shared\shaders.bat %S%\gfx\imgui_vs.hlsl obj\shaders main:vs_4_0 || exit /b 1
+call ..\..\shared\shaders.bat %S%\gfx\imgui_ps.hlsl obj\shaders main:ps_4_0 || exit /b 1
 rem Embedded resources (built-in skybox images), linked into the DLL.
 rc /nologo /fo obj\clawz.res src\clawz.rc || exit /b 1
 

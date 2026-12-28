@@ -4,6 +4,8 @@
 // chain's depth view, submitted together right before Present. Loads a version's bin\Clawz126*-host.dll (build.bat host).
 // Driven by hosttest.py: "host.cmd" in the data folder holds "<mode> <yaw deg/s> <forward blocks/s>";
 // modes: ui, noui, merged (world and UI in one list), target (UI on a target that is then drawn on the back buffer),
+// crosshair (1.26.71 in first person: the crosshair on the world's image in a list of its own, ahead of the HUD's),
+// fade (the same behind a menu that covers a third of it),
 // repaint (like the real game: the UI's list paints the world once more first), direct (the world straight on the back buffer),
 // layers / layers2 (1.26.51: world and UI in several lists on one target that the last list puts on the back buffer; with / without a depth clear before the UI), msaa (1.26.51 with anti-aliasing: the same on a multisampled image that is resolved onto the back buffer), quit; once: resize, size (window and picture), picture (only that),
 // chain (a new swap chain on the same window), all three "<mode> <w> <h>", window (a second window that presents too). D3D12 debug messages go to host.log.
@@ -30,6 +32,30 @@ extern "C" __declspec(dllexport) void HostCamera(float* view, float* proj, float
     memcpy(view, g_view, 64), memcpy(proj, g_proj, 64), memcpy(pos, g_pos, 12), *frame = g_frame;
 }
 
+// A player 4 blocks in front of the camera, moving along with it. 0 none, 1 seen in first person, 2 the own one in third person.
+static int g_actor;
+static float g_actorBox[6];
+extern "C" __declspec(dllexport) int HostActor(float* box)
+{
+    memcpy(box, g_actorBox, 24);
+    return g_actor;
+}
+
+// The depth image behind a depth view.
+static ID3D12Resource* g_depths[3];
+// The renderer's swap chain, latency handle, ResizeBuffers1 flags and last size (Unlock FPS replaces the chain in a resize).
+static IDXGISwapChain4* swap;
+static HANDLE g_waitable;
+static UINT g_swapFlags, g_lastWidth;
+extern "C" __declspec(dllexport) void HostChain(void** to) { to[0] = &swap, to[1] = &g_waitable, to[2] = &g_swapFlags, to[3] = &g_lastWidth; }
+static unsigned long long g_views[3];
+extern "C" __declspec(dllexport) ID3D12Resource* HostDepth(unsigned long long view)
+{
+    for (int i = 0; i < 3; i++)
+        if (g_views[i] == view) return g_depths[i];
+    return nullptr;
+}
+
 static void Check(HRESULT hr, int line, const char* what)
 {
     if (FAILED(hr)) fprintf(g_log, "FAILED %08lX line %d: %s\n", hr, line, what), fflush(g_log), ExitProcess(2);
@@ -44,6 +70,7 @@ Texture2D tex : register(t0);
 float4 blit(V v) : SV_Target { return float4(tex.Load(int3(v.p.xy, 0)).rgb, 1); }
 float4 ui(V v) : SV_Target { return color; }
 struct O { float4 c : SV_Target; float d : SV_Depth; };
+O hand(V v) { O o; o.c = float4(frac(v.p.x / 16) < .5 ? float3(.3, .9, .9) : float3(.02, .1, .5), 1); o.d = .5; return o; } // the player's stripes
 O world(V v) { // red <= green everywhere, so red on the image can only be UI
     float2 n = float2(v.uv.x * 2 - 1, 1 - v.uv.y * 2) / proj.xy;
     float3 r = right.xyz * n.x + up.xyz * n.y + fwd.xyz; // length 1 along the view direction
@@ -52,7 +79,12 @@ O world(V v) { // red <= green everywhere, so red on the image can only be UI
     for (int i = 0; i < 24; i++) { // pillars around the start
         float a = i * 0.2618, d = 4 + (i % 4) * 5; float2 q = float2(cos(a), sin(a)) * d - pos.xz;
         float A = dot(r.xz, r.xz), B = dot(q, r.xz), D = B * B - A * (dot(q, q) - .25);
-        if (D > 0) { float h = (B - sqrt(D)) / A; float y = pos.y + r.y * h; if (h > 0.05 && h < t && y > 0 && y < 4) { t = h; c = (i & 1) ? float3(.8, .85, .8) : float3(.05, .1, .1); } }
+        if (D > 0) { float h = (B - sqrt(D)) / A; float y = pos.y + r.y * h; if (h > (pos.w > 0 ? 6 : 0.05) && h < t && y > 0 && y < 4) { t = h; c = (i & 1) ? float3(.8, .85, .8) : float3(.05, .1, .1); } }
+    }
+    if (pos.w > 0) { // the player: stripes that stay where they are on the screen
+        float2 q = normalize(fwd.xz) * 4; float3 a = (float3(q.x - .3, -pos.y, q.y - .3)) / r, b = (float3(q.x + .3, 1.8 - pos.y, q.y + .3)) / r;
+        float3 e = min(a, b), l = max(a, b); float h = max(e.x, max(e.y, e.z));
+        if (h < min(l.x, min(l.y, l.z)) && h > 0 && h < t) { t = h; c = frac(v.uv.x * 100) < .5 ? float3(.3, .9, .9) : float3(.02, .1, .5); }
     }
     O o; o.c = float4(c, 1); o.d = t > 9e5 ? 1 : saturate(proj.z + proj.w / t); return o;
 })";
@@ -61,7 +93,6 @@ struct Constants { float right[4], up[4], fwd[4], pos[4], proj[4], rect[4], colo
 
 static ID3D12Device* dev;
 static ID3D12CommandQueue* queue;
-static IDXGISwapChain3* swap;
 static ID3D12Resource *backs[3], *worldColor, *worldDepth, *depthCopy, *uiDepth, *uiColor, *msColor, *msDepth;
 static ID3D12DescriptorHeap *rtvHeap, *dsvHeap, *srvHeap;
 static UINT W = 1920, H = 1009, rtvStep, dsvStep;
@@ -137,6 +168,7 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
     IDXGISwapChain1 *swap1 = nullptr, *second = nullptr;
     CHECK(factory->CreateSwapChainForHwnd(queue, wnd, &sd, nullptr, nullptr, &swap1));
     CHECK(swap1->QueryInterface(IID_PPV_ARGS(&swap)));
+    swap1->Release(), g_lastWidth = W; // like the game: one reference
     D3D12_DESCRIPTOR_HEAP_DESC hd = {D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 8};
     CHECK(dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&rtvHeap)));
     hd = {D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 3};
@@ -162,7 +194,7 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
         return b;
     };
     ID3DBlob* vs = shader("vs", "vs_5_0");
-    ID3D12PipelineState *psoWorld, *psoBlit, *psoUi, *msWorld, *msUi;
+    ID3D12PipelineState *psoWorld, *psoBlit, *psoUi, *msWorld, *msUi, *msHand, *psoHand;
     auto pso = [&](const char* entry, bool depthWrite, bool blend, ID3D12PipelineState** out, UINT samples = 1) {
         ID3DBlob* ps = shader(entry, "ps_5_0");
         D3D12_GRAPHICS_PIPELINE_STATE_DESC p = {};
@@ -177,7 +209,7 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
         p.NumRenderTargets = 1, p.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM, p.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT, p.SampleDesc = {samples, 0};
         CHECK(dev->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(out)));
     };
-    pso("world", true, false, &psoWorld), pso("blit", false, false, &psoBlit), pso("ui", false, true, &psoUi), pso("world", true, false, &msWorld, 4), pso("ui", false, true, &msUi, 4);
+    pso("world", true, false, &psoWorld), pso("blit", false, false, &psoBlit), pso("ui", false, true, &psoUi), pso("world", true, false, &msWorld, 4), pso("ui", false, true, &msUi, 4), pso("hand", true, false, &msHand, 4), pso("hand", true, false, &psoHand);
 
     constexpr int kLists = 5, kFrames = 3;
     ID3D12CommandAllocator* alloc[kFrames][kLists];
@@ -188,13 +220,19 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
     CHECK(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
     HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     UINT64 value = 0, done[kFrames] = {};
-    auto waitFor = [&](UINT64 v) { if (fence->GetCompletedValue() < v) fence->SetEventOnCompletion(v, event), WaitForSingleObject(event, 5000); };
+    auto waitFor = [&](UINT64 v) {
+        if (fence->GetCompletedValue() >= v) return;
+        fence->SetEventOnCompletion(v, event);
+        // Going on would reuse what the GPU still reads.
+        if (WaitForSingleObject(event, 30000) != WAIT_OBJECT_0) fprintf(g_log, "the GPU is stuck\n"), fflush(g_log), ExitProcess(6);
+    };
 
     HMODULE client = LoadLibraryW(argv[1]);
     fprintf(g_log, "client %p, error %lu\n", client, client ? 0 : GetLastError()), fflush(g_log);
     if (!client) return 3;
 
     std::string mode = "ui";
+    bool clearsMore = false, own = false, few = false;
     float yawRate = 90.f, forward = 0.f;
     int slot = 0, errors = 0;
     LARGE_INTEGER freq, last, now;
@@ -211,6 +249,12 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
             {
                 fscanf_s(f, "%31s %f %f", m, 32u, &yawRate, &forward), fclose(f), DeleteFileW(cmdFile.c_str());
                 if (m[0]) mode = m;
+                few = mode.size() > 3 && mode.ends_with("few"); // looking down: more draws into the other depth image than into the world's
+                if (few) mode.resize(mode.size() - 3);
+                clearsMore = mode == "f5msaa", own = mode == "f5own" || mode == "mobown";
+                if (own) mode.resize(mode.size() - 3);
+                if (mode == "f5msaa" || mode == "mobmsaa") g_actor = mode == "f5msaa" ? 2 : 1, mode = "msaa"; // the depth is cleared once more before the pass in the first
+                else if (mode == "ui" || mode == "f5" || mode == "mob") g_actor = mode == "f5" ? 2 : mode == "mob" ? 1 : 0, mode = "ui"; // with a player in the picture
                 fprintf(g_log, "mode %s yaw %.0f forward %.1f\n", mode.c_str(), yawRate, forward), fflush(g_log);
             }
         }
@@ -224,6 +268,8 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
             CHECK(factory->CreateSwapChainForHwnd(queue, other, &d, nullptr, nullptr, &second));
             fprintf(g_log, "second window\n"), mode = "ui", yawRate = forward = 0.f;
         }
+        const bool again = g_lastWidth != W; // the client asked for a resize
+        if (again) mode = "size", yawRate = float(W), forward = float(H);
         const bool chain = mode == "chain", size = mode == "size";
         if (mode == "resize" || mode == "picture" || size || chain)
         {
@@ -235,20 +281,22 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
             if (size || chain) SetWindowPos(wnd, nullptr, 0, 0, W, H, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             if (chain)
             {
-                swap1->Release(), swap->Release(); // the client must have let go of it when the next one is made
+                swap->Release(); // the client must have let go of it when the next one is made
                 sd.Width = W, sd.Height = H;
                 const HRESULT hr = factory->CreateSwapChainForHwnd(queue, wnd, &sd, nullptr, nullptr, &swap1);
                 fprintf(g_log, "new swap chain %08lX\n", hr), fflush(g_log);
                 if (FAILED(hr)) return 5;
                 CHECK(swap1->QueryInterface(IID_PPV_ARGS(&swap)));
+                swap1->Release(), g_swapFlags = 0;
             }
             else if (size) // like the game: ResizeBuffers1
             {
                 const UINT masks[3] = {1, 1, 1};
                 IUnknown* queues[3] = {queue, queue, queue};
-                CHECK(swap->ResizeBuffers1(3, W, H, DXGI_FORMAT_R8G8B8A8_UNORM, 0, masks, queues));
+                CHECK(swap->ResizeBuffers1(3, W, H, DXGI_FORMAT_R8G8B8A8_UNORM, g_swapFlags, masks, queues));
             }
-            else CHECK(swap->ResizeBuffers(3, W, H, DXGI_FORMAT_R8G8B8A8_UNORM, 0));
+            else CHECK(swap->ResizeBuffers(3, W, H, DXGI_FORMAT_R8G8B8A8_UNORM, g_swapFlags));
+            g_lastWidth = W;
             std::swap(worldDsv, uiDsv);
             CreateTargets();
             fprintf(g_log, "resized to %ux%u\n", W, H);
@@ -262,19 +310,24 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
         g_yaw += yawRate * dt * 0.0174533f;
         const float s = sinf(g_yaw), c = cosf(g_yaw), pitch = -0.12f, sp = sinf(pitch), cp = cosf(pitch);
         const float fwd[3] = {-s * cp, sp, c * cp}, right[3] = {-c, 0, -s}, up[3] = {s * sp, cp, -c * sp};
-        g_pos[0] += -s * forward * dt, g_pos[2] += c * forward * dt;
-        if (fabsf(g_pos[0]) + fabsf(g_pos[2]) > 30.f) g_pos[0] = g_pos[2] = 0.f;
+        // Back and forth: a jump to the start is a teleport for the client, and that frame rightly has no blur.
+        static float way = 1.f;
+        if (fabsf(g_pos[0]) + fabsf(g_pos[2]) > 30.f) way = -s * g_pos[0] + c * g_pos[2] > 0.f ? -1.f : 1.f;
+        g_pos[0] += -s * forward * way * dt, g_pos[2] += c * forward * way * dt;
         const float ys = 1.f / tanf(70.f * 0.0087266f), xs = ys * H / W, n = 0.05f, f = 1000.f;
         memset(g_view, 0, 64), memset(g_proj, 0, 64);
         for (int i = 0; i < 3; i++) g_view[i * 4] = right[i], g_view[i * 4 + 1] = up[i], g_view[i * 4 + 2] = -fwd[i];
         g_view[15] = 1.f;
-        g_proj[0] = xs, g_proj[5] = ys, g_proj[10] = f / (n - f), g_proj[11] = -1.f, g_proj[14] = -f * n / (f - n);
+        g_proj[0] = xs, g_proj[5] = ys, g_proj[10] = (f + n) / (n - f), g_proj[11] = -1.f, g_proj[14] = -2.f * f * n / (f - n); // for z -1..1, like the game's; its depth image has 0..1
         g_frame++;
 
         waitFor(done[slot]);
         Constants k = {};
         for (int i = 0; i < 3; i++) k.right[i] = right[i], k.up[i] = up[i], k.fwd[i] = fwd[i], k.pos[i] = g_pos[i];
-        k.proj[0] = xs, k.proj[1] = ys, k.proj[2] = -g_proj[10], k.proj[3] = g_proj[14];
+        k.proj[0] = xs, k.proj[1] = ys, k.proj[2] = (1.f - g_proj[10]) / 2, k.proj[3] = g_proj[14] / 2;
+        k.pos[3] = float(g_actor);
+        const float ax = g_pos[0] - s * 4.f, az = g_pos[2] + c * 4.f, box[6] = {ax - .3f, 0.f, az - .3f, ax + .3f, 1.8f, az + .3f};
+        memcpy(g_actorBox, box, sizeof box);
         const UINT bi = swap->GetCurrentBackBufferIndex();
         auto begin = [&](int i, int rtv, int dsv) {
             alloc[slot][i]->Reset(), list[i]->Reset(alloc[slot][i], nullptr);
@@ -302,17 +355,26 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
         };
         const float w = float(W), h = float(H);
         const float mid = floorf(h / 2); // the crosshair on whole pixels: anti-aliased otherwise
+        for (int i = 0; i < 3; i++) g_views[i] = Dsv(i).ptr, g_depths[i] = i == 2 ? msDepth : i == uiDsv ? uiDepth : worldDepth;
         begin(0, 3, worldDsv);
         barrier(0, worldColor, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
         draw(0, psoWorld, 0, 0, w, h);
         const bool repaint = mode == "repaint", direct = mode == "direct";
+        if (own) // the world in a target and depth image of its own, and no copy of it either
+        {
+            draw(0, psoWorld, 0, 0, w, h), draw(0, psoWorld, 0, 0, w, h);
+            if (g_actor == 1) list[0]->ClearDepthStencilView(Dsv(worldDsv), D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr), draw(0, psoHand, w * .35f, h * .62f, w * .45f, h * .75f);
+        }
         if (!repaint) barrier(0, worldColor, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        if (mode != "msaa" && !own) // like the game: no copy with anti-aliasing
+        {
         barrier(0, worldDepth, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COPY_SOURCE);
         barrier(0, depthCopy, kRead, D3D12_RESOURCE_STATE_COPY_DEST);
         list[0]->CopyResource(depthCopy, worldDepth);
         barrier(0, depthCopy, D3D12_RESOURCE_STATE_COPY_DEST, kRead);
         barrier(0, worldDepth, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-        const bool msaa = mode == "msaa", layers = msaa || mode == "layers" || mode == "layers2", target = mode == "target" || (layers && !msaa);
+        }
+        const bool msaa = mode == "msaa", layers = msaa || mode == "layers" || mode == "layers2", fade = mode == "fade", cross = mode == "crosshair" || fade, target = mode == "target" || cross || (layers && !msaa);
         const int on = msaa ? 5 + bi : target ? 4 : bi, z = msaa ? 2 : uiDsv;
         ID3D12PipelineState *world = msaa ? msWorld : psoWorld, *hud = msaa ? msUi : psoUi;
         begin(1, on, z);
@@ -322,20 +384,26 @@ int wmain(int argc, wchar_t** argv) // <client dll> <game version> [debug]
         if (repaint) barrier(1, worldColor, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         if (direct || layers) list[1]->ClearDepthStencilView(Dsv(z), D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
         draw(1, direct || layers ? world : psoBlit, 0, 0, w, h);
+        for (int i = 0; few && i < 8; i++) draw(1, psoBlit, 0, 0, w, h);
         const bool merged = mode == "merged" || direct;
         begin(2, on, z), begin(3, on, z);
         if (repaint) draw(2, psoBlit, 0, 0, w, h);
         if (layers)
         {
             for (int i = 0; i < 3; i++) list[2]->ClearDepthStencilView(Dsv(z), D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr), draw(2, world, 0, 0, w, h);
+            if (msaa) draw(2, world, 0, 0, w, h), draw(2, world, 0, 0, w, h); // the world has the most draws
+            if (msaa && g_actor == 1) // first person: the hand, after a clear of its own
+                list[2]->ClearDepthStencilView(Dsv(z), D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr), draw(2, msHand, w * .35f, h * .62f, w * .45f, h * .75f);
+            if (clearsMore) list[2]->ClearDepthStencilView(Dsv(z), D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
             if (mode != "layers2") list[3]->ClearDepthStencilView(Dsv(z), D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
         }
         if (mode != "noui")
         {
             const int a = merged ? 1 : layers ? 3 : 2, b = merged ? 1 : 3;
+            for (int i = 1; fade && i < 48; i += 3) draw(b, hud, i * w / 48, 0, (i + 1) * w / 48, h, 0, i % 7 / 7.f, 0);
             draw(a, hud, w / 2 - 10, mid - 1, w / 2 + 10, mid + 1, 1, 0, 1);     // crosshair
             draw(a, hud, w / 2 - 1, mid - 10, w / 2 + 1, mid + 10, 1, 0, 1);
-            draw(a, hud, w / 2 - 200, h - 60, w / 2 + 200, h - 10, 1, 0, 1);         // opaque bar
+            draw(cross ? b : a, hud, w / 2 - 200, h - 60, w / 2 + 200, h - 10, 1, 0, 1);         // opaque bar
             draw(b, hud, 100, h / 2 - 150, 500, h / 2 + 150, 1, 0, 1, 0.5f);         // translucent panel
         }
         begin(4, bi, -1);

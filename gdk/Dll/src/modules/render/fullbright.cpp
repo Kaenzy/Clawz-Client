@@ -13,6 +13,7 @@ namespace
     using namespace ModuleUtil;
 
     constexpr int kNightVision = 16;
+    constexpr int kPulseDuration = 193; // ticks left at which the pulse gives 0.985
     // LevelRendererPlayer::setupFog, where two of the queries are.
     constexpr uintptr_t kFogFirst = Off::kSetupFogFirst, kFogLast = Off::kSetupFogLast;
     std::atomic<bool> s_on = false;
@@ -20,7 +21,8 @@ namespace
     std::vector<uintptr_t> s_renderSites; // return addresses of the renderer's Night Vision queries
     struct alignas(16) FakeEffect
     {
-        int id = kNightVision, duration = -1; // -1 = infinite: full strength, no flicker
+        int id = kNightVision;
+        std::atomic<int> duration = -1; // -1 = infinite: full strength, no flicker
         uint8_t rest[0x78] = {};
     } s_fake;
 
@@ -79,9 +81,20 @@ namespace
         {
             settings.push_back(Setting::MakeSlider("Brightness", 100.f, 10.f, 100.f, "%.0f%%"));
         }
-        void OnFrame() override { s_strength = settings[0].value / 100.f; }
+        void OnFrame() override
+        {
+            // The game builds the light map again only when its light data changed, and our strength comes after that comparison.
+            // An effect that is about to end pulses (0.7 + 0.3 * sin): for a few frames one that is at its brightest there.
+            const float strength = settings[0].value / 100.f;
+            if (strength != s_strength.exchange(strength)) m_refresh = 4;
+            s_fake.duration = m_refresh > 0 ? kPulseDuration : -1;
+            if (m_refresh > 0) --m_refresh;
+        }
         void OnEnable() override { s_on = true; }
         void OnDisable() override { s_on = false; }
+
+    private:
+        int m_refresh = 0;
     };
 }
 

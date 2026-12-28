@@ -57,6 +57,10 @@ namespace World
     // The camera of the last world frame: view and projection (glm, column-major), its position and a count that goes
     // up with every world frame. false before the first one.
     bool Camera(float view[16], float proj[16], Vec3& position, unsigned& frame);
+    unsigned CameraFrame(); // that number alone
+
+    // One of the game's own particles (Off::ParticleType). Client tick thread only.
+    void SpawnParticle(uintptr_t level, int type, const Vec3& at);
     bool DepthProjection(float& a, float& b); // view depth = b / (depth buffer value - a)
 
     // World point -> screen pixels (ImGui display). false when behind the camera.

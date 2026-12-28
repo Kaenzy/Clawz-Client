@@ -108,7 +108,9 @@ namespace
     void Force(Game::MoveInputComponent* input)
     {
         Game::MoveInputState& raw = input->rawInputState;
-        if (Movement::debugWalk) raw.up = true;
+        static bool walked = false;
+        if (Movement::debugWalk) raw.up = walked = true;
+        else if (walked) raw.up = walked = false; // the game keeps it until the real key is let go
         if (s_antiAfk && s_antiAfk->Tick()) raw.jumpDown = true;
         if (s_sneak && s_sneak->Active())
         {

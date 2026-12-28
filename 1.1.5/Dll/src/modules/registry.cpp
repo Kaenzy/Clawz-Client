@@ -22,6 +22,7 @@ Module* CreateSwing();
 Module* CreateSmoothSneak();
 Module* CreateSneakFix();
 Module* CreateFreezeFix();
+Module* CreateNoAutoOffhand();
 Module* CreateChunkFix();
 Module* CreateFullscreen();
 Module* CreateFovChanger();
@@ -79,7 +80,7 @@ std::vector<Module*> CreateAllModules()
         CreateSkybox(), CreateTimeChanger(), CreateWeatherChanger(), CreateNametags(), CreateHitboxes(), CreateBlockOverlay(), CreateBreakProgress(), CreateItemPhysics(),
         CreateWaypoints(),
         // Misc
-        CreateFreezeFix(), CreateChunkFix(), CreateSneakFix(), CreateEntitySmoothing(), CreateUnlockFps(), CreateFullscreen(),
+        CreateFreezeFix(), CreateChunkFix(), CreateSneakFix(), CreateEntitySmoothing(), CreateUnlockFps(), CreateFullscreen(), CreateNoAutoOffhand(),
     };
     // HUD
     for (Module* m : Menu::CreateInterfaceModules()) all.push_back(m); // Watermark, Module List (ui)
@@ -106,7 +107,7 @@ std::vector<Module*> CreateAllModules()
         {"Skybox", 0xE708}, {"Time Changer", 0xE823}, {"Weather Changer", 0xE9E9}, {"Nametags", 0xE8EC}, {"Hitboxes", 0xE9A6}, {"Block Overlay", 0xE8B2},
         {"Break Progress", 0xEC7A}, {"Item Physics", 0xE7B8}, {"Waypoints", 0xE707},
         // Misc
-        {"Anti-AFK", 0xEC32}, {"Sneak Fix", 0xE90F}, {"Freeze Fix", 0xE9F5}, {"Chunk Fix", 0xE80A}, {"Entity Smoothing", 0xE895}, {"Unlock FPS", 0xEC4A}, {"Fullscreen", 0xE740},
+        {"Anti-AFK", 0xEC32}, {"Sneak Fix", 0xE90F}, {"Freeze Fix", 0xE9F5}, {"Chunk Fix", 0xE80A}, {"Entity Smoothing", 0xE895}, {"Unlock FPS", 0xEC4A}, {"Fullscreen", 0xE740}, {"No Auto Offhand", 0xE8DE},
     };
     for (Module* m : all)
         for (const auto& [name, icon] : kIcons)

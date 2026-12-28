@@ -11,8 +11,8 @@ namespace Depth12
     void Install(ID3D12Device* device); // before MH_EnableHook: reads the command list vtable from a throwaway list
     void UiProbe(int frames);           // clawz.page uiprobe
     void Probe(int frames);             // clawz.page depthprobe: logs the depth resources for a number of frames
-    // Present thread: the world depth for this frame (R24 unorm), or null. ReleaseFrame before the frame is flushed.
-    ID3D11ShaderResourceView* Acquire(ID3D11On12Device* on12, ID3D11Device* device, UINT width, UINT height);
+    // Present thread: the world depth for this frame (R24 unorm, with anti-aliasing multisampled), or null; hand: the hand's own, or null. ReleaseFrame before the frame is flushed.
+    ID3D11ShaderResourceView* Acquire(ID3D11On12Device* on12, ID3D11Device* device, UINT width, UINT height, ID3D11ShaderResourceView*& hand);
     void ReleaseFrame(ID3D11On12Device* on12);
     void Shutdown();
     void AddBackBuffer(ID3D12Resource* back);

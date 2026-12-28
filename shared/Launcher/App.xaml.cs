@@ -15,6 +15,13 @@ public partial class App : Application
             Shutdown();
             return;
         }
+        if (e.Args is ["--replace", var old, var target] && int.TryParse(old, out int oldPid))
+        {
+            Updater.Replace(oldPid, target);
+            Shutdown();
+            return;
+        }
+        Updater.JustUpdated = e.Args is ["--updated"];
         instance = new Mutex(true, @"Local\Clawz.Launcher", out bool first);
         if (!first)
         {

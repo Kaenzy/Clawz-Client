@@ -18,7 +18,8 @@ namespace
     // A game screen other than these overlays covers the HUD.
     std::atomic<ULONGLONG> s_screenAt = 0;
     std::atomic<bool> s_screenOpen = false;
-    bool s_screenInPass = false;
+    std::atomic<bool> s_pauseOpen = false;
+    bool s_screenInPass = false, s_pauseInPass = false;
     int s_cleanPasses = 0;
     void NoteScreen(const std::string& name)
     {
@@ -27,12 +28,14 @@ namespace
         {
             s_screenAt = GetTickCount64();
             s_screenOpen = s_screenInPass = true;
+            if (name == "pause_screen") s_pauseOpen = s_pauseInPass = true;
             s_cleanPasses = 0;
         }
         else if (name == "toast_screen") // the last screen of each pass: counts frames at any frame rate
         {
             if (!s_screenInPass && ++s_cleanPasses >= 2) s_screenOpen = false;
-            s_screenInPass = false;
+            if (!s_pauseInPass) s_pauseOpen = false;
+            s_screenInPass = s_pauseInPass = false;
         }
         static std::set<std::string> seen;
         std::lock_guard<std::mutex> lock(s_lock);
@@ -264,6 +267,7 @@ namespace UiTree
     }
 
     bool GameScreenOpen() { return s_screenOpen && GetTickCount64() - s_screenAt < 1000; }
+    bool PauseScreenOpen() { return pretendPaused || (s_pauseOpen && GameScreenOpen()); }
     void AddDrawFilter(const DrawFilter& filter)
     {
         s_filters.push_back(filter);

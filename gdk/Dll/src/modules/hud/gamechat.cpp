@@ -106,16 +106,6 @@ namespace
         }
         s_gui = GuiScale();
         s_panels.clear(), s_owners.clear();
-        // Placed for half a minute and no chat seen: the HUD's controls, once, for the log.
-        static double since = 0.0;
-        static bool logged = false;
-        if (!s_now.placed || s_linesAt || since == 0.0) since = Seconds();
-        else if (!logged && Seconds() - since > 30.0)
-        {
-            logged = true;
-            Log("game chat: no chat in the HUD so far, its controls:");
-            UiTree::RequestLog("hud_screen");
-        }
     }
 
     // The layout of the chat the control being drawn belongs to, nullptr = not the chat's (or the module is off).

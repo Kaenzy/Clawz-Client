@@ -95,6 +95,15 @@ namespace ModuleUtil
         ImVec4 x = ImGui::ColorConvertU32ToFloat4(a), y = ImGui::ColorConvertU32ToFloat4(b);
         return ImGui::ColorConvertFloat4ToU32({x.x + (y.x - x.x) * t, x.y + (y.y - x.y) * t, x.z + (y.z - x.z) * t, x.w + (y.w - x.w) * t});
     }
+    // `top` drawn over `under`, as one color. Two rounded shapes on top of each other show the lower one along the
+    // corners (both edges are half see-through there): mix the colors and draw one shape.
+    inline ImU32 Over(ImU32 under, ImU32 top)
+    {
+        const ImVec4 u = ImGui::ColorConvertU32ToFloat4(under), t = ImGui::ColorConvertU32ToFloat4(top);
+        const float rest = u.w * (1.f - t.w), a = t.w + rest;
+        if (a <= 0.f) return 0;
+        return ImGui::ColorConvertFloat4ToU32({(t.x * t.w + u.x * rest) / a, (t.y * t.w + u.y * rest) / a, (t.z * t.w + u.z * rest) / a, a});
+    }
 
     // Shared color modes: Rainbow, Accent (menu theme gradient), Custom (two colors).
     // `t` runs once around (0..1) along the shape.

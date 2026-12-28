@@ -8,11 +8,14 @@
 #include "offsets.h"
 #include "uidraw.h"
 #include "handstretch.h"
+#include "autoplace.h"
 #include <windows.h>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <random>
+#include <string>
+#include <vector>
 
 namespace Game
 {
@@ -271,12 +274,13 @@ int main(int argc, char** argv)
         memcpy(ctx + 0x80, range, sizeof range);
         const float rect[4] = {10, 200, 30, 42}, color[4] = {0.1f, 0.2f, 0.3f, 1.f};
         struct { char text[16]; uint64_t size, capacity; } text = {"hello", 5, 15};
+        struct { const char* text; uint64_t size; } view = {text.text, 5};
         const UiDraw::TextMeasure measure = {1.5f, 2.f, {1, 0}};
         const int caret = -1;
         int font = 0;
-        reinterpret_cast<UiDraw::DrawTextFn>(vt[UiDraw::kDrawText])(ctx, &font, rect, &text, color, 0.75f, 1, &measure, &caret);
+        reinterpret_cast<UiDraw::DrawTextFn>(vt[UiDraw::kDrawText])(ctx, &font, rect, kTextView ? static_cast<void*>(&view) : &text, color, 0.75f, 1, &measure, &caret);
         const float* q = reinterpret_cast<float*>(queue);
-        Check(*reinterpret_cast<uint8_t**>(ctx + 0x88) == queue + kTextSize && *reinterpret_cast<int**>(queue) == &font && !memcmp(queue + 8, rect, 16) && !strcmp(reinterpret_cast<char*>(queue + 0x18), "hello") &&
+        Check(*reinterpret_cast<uint8_t**>(ctx + 0x88) == queue + kTextSize && *reinterpret_cast<int**>(queue) == &font && !memcmp(queue + 8, rect, 16) && (kTextView ? !memcmp(queue + 0x18, &view, sizeof view) : !strcmp(reinterpret_cast<char*>(queue + 0x18), "hello")) &&
                   !memcmp(queue + kTextColor, color, 12) && q[kTextAlpha / 4] == 0.75f && q[kTextMeasure / 4] == 1.5f && q[kTextMeasure / 4 + 1] == 2.f && queue[kTextShadow] == 1 && *reinterpret_cast<int*>(queue + kTextCaret) == -1 && *reinterpret_cast<int*>(queue + kTextAlign) == 1,
               "drawText queues rectangle, text, color, alpha, font size and line padding as given");
         // Stretched HUD: the projection stack, and what the game's own setup writes there at 480 x 252 units.
@@ -318,6 +322,18 @@ int main(int argc, char** argv)
                           std::fabs(x[3] + 1.f) < 1e-4f && y[2] == y[0] && std::fabs(y[0] + 1.f) < 1e-4f && std::fabs(y[3] - 1.f) < 1e-4f,
                       "Stretch HUD: the game draws the narrower layout from edge to edge");
             }
+            // No Auto Offhand: the list without the left hand, everything else in order; a list without it stays the game's own.
+            {
+                struct Group { std::string name; bool flag; };
+                const std::vector<Group> hotbar = {{"armor_items", true}, {"offhand_items", true}, {"a_group_with_a_longer_name", false}, {"inventory_items", true}}, chest = {{"container_items", false}};
+                const auto* list = reinterpret_cast<const AutoPlace::List*>(&hotbar);
+                const AutoPlace::WithoutLeftHand rest(list), same(reinterpret_cast<const AutoPlace::List*>(&chest));
+                const auto* left = reinterpret_cast<const std::vector<Group>*>(rest.Get());
+                Check(sizeof(Group) == sizeof(AutoPlace::Item) && rest.Changed() && left->size() == 3 && (*left)[0].name == "armor_items" && (*left)[0].flag &&
+                          (*left)[1].name == hotbar[2].name && !(*left)[1].flag && (*left)[2].name == "inventory_items" && hotbar.size() == 4 && !same.Changed() &&
+                          same.Get() == reinterpret_cast<const AutoPlace::List*>(&chest),
+                      "No Auto Offhand: only the left hand is taken off the list");
+            }
             // Stretch hand: the hand's world matrix as the game sets it up (its own inverse of the view, the hand on top of that),
             // seen from several directions: its own draw function must draw everything k times as wide while the grip stays in place, for either hand.
             {
@@ -346,8 +362,13 @@ int main(int argc, char** argv)
                     };
                     draw(0, 0), draw(0, 1);
                     const float main = Slope(world, view, kGrip), off = Slope(world, view, kOffGrip);
+                    float left[16], by[16], moved[16];
+                    memcpy(left, world, sizeof left);
                     Widen(world, view, k, main), draw(1, 0);
-                    Reanchor(world, view, k, main, off), draw(1, 1);
+                    Widen(left, view, k, off);
+                    ok &= Between(world, left, by); // what hand.cpp puts in front of the left hand's own matrix
+                    for (int c = 0; c < 4; ++c) memcpy(moved + c * 4, world + c * 4, 16), Multiply(by, moved + c * 4);
+                    memcpy(world, moved, sizeof moved), draw(1, 1);
                     for (int j = 0; j < 4; j += 2)
                     {
                         const float wide = x[0][j + 1] - x[0][j];

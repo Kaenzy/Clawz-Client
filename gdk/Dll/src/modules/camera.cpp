@@ -62,7 +62,7 @@ namespace
     TurnFn oTurn;
     float s_pendingX = 0.f, s_pendingY = 0.f;
     LARGE_INTEGER s_lastTurn = {}, s_debugTurn = {};
-    std::atomic<float> s_turnPitch = 0.f, s_turnYaw = 0.f; // Camera::DebugTurn, added to the next turn
+    std::atomic<float> s_turnPitch = 0.f, s_turnYaw = 0.f, s_debugTurnSpeed = 90.f; // Camera::DebugTurn, added to the next turn
     std::atomic<bool> s_looking = false; // Freelook was active in the last camera update
     std::atomic<int> s_returning = 0;    // camera updates left in which the view is put back after Freelook
 
@@ -76,7 +76,7 @@ namespace
 
         const float scale = State::mouseScale;
         float d[2] = {delta[0] * scale + s_turnPitch.exchange(0.f), delta[1] * scale + s_turnYaw.exchange(0.f)};
-        if (s_debugTurn.QuadPart > now.QuadPart) d[1] += 90.f * dt; // clawz.page turntest: a steady turn to test effects in motion
+        if (s_debugTurn.QuadPart > now.QuadPart) d[1] += s_debugTurnSpeed * dt; // clawz.page turntest: a steady turn to test effects in motion
         float rate = std::max(State::zoomSmoothing.load(), State::cinematicSmoothing.load());
         const bool pending = std::fabs(s_pendingX) + std::fabs(s_pendingY) > 0.01f;
         if (rate <= 0.f && pending) rate = 30.f; // smoothing just ended: let the remainder flow out fast
@@ -207,11 +207,12 @@ namespace Camera
         s_fovHooked = Hook(Sigs::Resolve(Sigs::LevelRendererRenderLevel), &hkRenderLevel, reinterpret_cast<void**>(&oRenderLevel), "LevelRenderer::renderLevel");
         s_turnHooked = Hook(Sigs::Resolve(Sigs::LocalPlayerApplyTurnDelta), &hkTurn, reinterpret_cast<void**>(&oTurn), "LocalPlayer::applyTurnDelta");
     }
-    void DebugTurn(double seconds)
+    void DebugTurnFor(double seconds, float speed)
     {
         LARGE_INTEGER now, freq;
         QueryPerformanceCounter(&now);
         QueryPerformanceFrequency(&freq);
+        s_debugTurnSpeed = speed;
         s_debugTurn.QuadPart = now.QuadPart + static_cast<LONGLONG>(seconds * freq.QuadPart);
     }
     bool FovHooked() { return s_fovHooked; }

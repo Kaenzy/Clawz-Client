@@ -1,15 +1,15 @@
-# Clawz for the GDK versions (1.26.51.1, 1.26.71.1): what is in, what is not
+# Clawz for the GDK versions (1.26.51.1, 1.26.70.3, 1.26.71.1): what is in, what is not
 
-Everything is free: no account, key or activation, and the client itself needs no server. 46 modules, the same in every version.
+Everything is free: no account, key or activation, and the client itself needs no server. 47 modules, the same in every version.
 
 | Tab | Modules |
 | --- | --- |
 | HUD | Watermark, Module List, FPS Counter, Ping, Server Info, CPS Counter, Coordinates, Keystrokes, Armor HUD, Item Counter, Combo Counter, Hive Stats, Tab List, Custom Crosshair, Center Crosshair, Hotbar Animations, Game Chat (moves / resizes the game's own chat) |
-| Render | Fullbright, Motion Blur, Hit Color, Aspect Ratio (with "Stretch HUD"), Fog, No Render |
+| Render | Fullbright, Motion Blur, Saturation (the world alone or the whole picture), Hit Color, Aspect Ratio (with "Stretch HUD"), Fog, No Render, Third Person Nametag (the game's own tag) |
 | Movement | Toggle Sneak, Toggle Sprint, Auto Sprint |
-| Player | Zoom, Freelook, FOV Changer, Static FOV, Smooth Camera, China Hat, Jump Circles, No Hurt Cam, Viewmodel, Swing |
+| Player | Zoom, Freelook, FOV Changer, Static FOV, Smooth Camera, China Hat, Jump Circles, No Hurt Cam, Viewmodel (each hand on its own, or locked together), Swing |
 | World | Time Changer, Weather Changer, Hitboxes, Waypoints, Block Overlay, Break Progress, Item Physics |
-| Misc | Entity Smoothing, Unlock FPS, Anti-AFK, Hive Utils |
+| Misc | Entity Smoothing, Unlock FPS, Pause FPS Limit (on by default; only while nobody is at the game), No Auto Offhand, Anti-AFK, Hive Utils |
 
 Also in: HUD editor, saved configs, keybinds, themes, menu size and layout, live previews.
 
@@ -19,7 +19,7 @@ shadow, corners); the text ones also padding, height, minimum width, text size, 
 font, brackets and text shadow. "Use this look on every HUD element" copies one element's style to the others.
 Code: `gdk\Dll\src\modules\hud\hudstyle.*` (a new element derives from `StyledHud` and calls `AddStyle()`).
 
-## Different in 1.26.71
+## Different in 1.26.70 and 1.26.71
 - Ping, packet loss: the client's RakNet connection is gone from the game, everything is NetherNet, so only that is read.
 - Server Info: the server's display name for the featured servers isn't read (its new place is unknown: UNKNOWN.md). The name you
   saved the server under or the address you typed is shown instead.
@@ -27,7 +27,8 @@ Code: `gdk\Dll\src\modules\hud\hudstyle.*` (a new element derives from `StyledHu
 ## Different from 1.1.5
 - Ping / packet loss: read from the game's connection objects, NetherNet and RakNet. The average is our own: the game's one sinks to 0 on NetherNet.
 - Clicks (CPS Counter, Keystrokes, crosshair): from the GameInput readings the game polls, not from window messages.
-- Motion Blur runs on the finished world before the game draws its UI on it, so the UI can't be blurred ("Keep HUD sharp"; off = the finished frame, HUD included, Trails smear it too). Extra style "Natural"; no "Only in-world", "Smooth sampling" and "Accurate perspective" switches: always on (user: too complicated).
+- Weather Changer: Clear, Rain, Thunderstorm, Snow (the game's own, in every biome that has rain) or Unchanged, and "Falling": the game's own cherry petals, autumn leaves or pale oak leaves, under the open sky only. Distance = how far around the player; the area ahead is full right away while running.
+- Motion Blur runs on the finished world before the game draws its UI on it, so the UI can't be blurred ("Keep HUD sharp"; off = the finished frame, HUD included, Trails smear it too). Extra style "Natural" (like the Java mod Natural Motion Blur: the hand stays sharp, in F5 players, mobs and items too). Name tags stay readable in every style except Trails (blends whole frames); no "Only in-world", "Smooth sampling" and "Accurate perspective" switches: always on (user: too complicated).
 - Fullbright: Brightness is in % of Night Vision, not a light level: it uses the game's own Night Vision light.
 - Fog: no Opacity and no separate sky fog. The game gives the renderer one color plus a start and an end distance
   (LevelRendererPlayer +0x42C..+0x440); how the two are mixed is in its compiled materials. Whether the color's alpha is used

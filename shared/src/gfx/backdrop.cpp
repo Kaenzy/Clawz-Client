@@ -2,7 +2,11 @@
 // gaussian (linear sampling, the second wider), then composited over the back buffer.
 #include "backdrop.h"
 #include "menu.h"
-#include <d3dcompiler.h>
+#include <d3d11.h>
+#include "backdrop_vs.h"
+#include "backdrop_psDown.h"
+#include "backdrop_psBlur.h"
+#include "backdrop_psComposite.h"
 #include <windows.h>
 #include <algorithm>
 #include <cstring>
@@ -15,53 +19,6 @@ namespace
         if (p) p->Release();
         p = nullptr;
     }
-
-    const char* kShader = R"hlsl(
-        cbuffer P : register(b0)
-        {
-            float4 p0; // texel x, texel y (of the source), strength, unused
-            float4 p1; // blur direction (texels), unused
-        };
-        Texture2D src : register(t0);
-        Texture2D blurred : register(t1);
-        SamplerState linearClamp : register(s0);
-
-        struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
-        V vs(uint id : SV_VertexID)
-        {
-            V o;
-            o.uv = float2((id << 1) & 2, id & 2);
-            o.pos = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1);
-            return o;
-        }
-
-        // 2x2 box of bilinear taps = 4x4 texels: a clean downsample.
-        float4 psDown(V i) : SV_Target
-        {
-            float2 t = p0.xy;
-            return 0.25 * (src.Sample(linearClamp, i.uv + t * float2(-1, -1)) + src.Sample(linearClamp, i.uv + t * float2(1, -1)) +
-                           src.Sample(linearClamp, i.uv + t * float2(-1, 1)) + src.Sample(linearClamp, i.uv + t * float2(1, 1)));
-        }
-
-        // 9-tap gaussian folded into 5 bilinear samples.
-        float4 psBlur(V i) : SV_Target
-        {
-            float2 d = p1.xy;
-            float4 c = src.Sample(linearClamp, i.uv) * 0.2270270270;
-            c += (src.Sample(linearClamp, i.uv + d * 1.3846153846) + src.Sample(linearClamp, i.uv - d * 1.3846153846)) * 0.3162162162;
-            c += (src.Sample(linearClamp, i.uv + d * 3.2307692308) + src.Sample(linearClamp, i.uv - d * 3.2307692308)) * 0.0702702703;
-            return c;
-        }
-
-        // Blurred image, slightly desaturated-then-boosted ("saturate(1.1)"), alpha = strength.
-        float4 psComposite(V i) : SV_Target
-        {
-            float3 b = blurred.Sample(linearClamp, i.uv).rgb;
-            float l = dot(b, float3(0.2126, 0.7152, 0.0722));
-            b = saturate(lerp(l.xxx, b, 1.1));
-            return float4(b, p0.z);
-        }
-    )hlsl";
 
     ID3D11VertexShader* s_vs = nullptr;
     ID3D11PixelShader *s_psDown = nullptr, *s_psBlur = nullptr, *s_psComposite = nullptr;
@@ -85,24 +42,10 @@ namespace
 
     bool CreatePipeline(ID3D11Device* dev)
     {
-        ID3DBlob* err = nullptr;
-        auto compile = [&](const char* entry, const char* target, ID3DBlob** out) {
-            const bool ok = SUCCEEDED(D3DCompile(kShader, strlen(kShader), "backdrop", nullptr, nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, out, &err));
-            if (!ok) Log("backdrop: shader %s failed: %s", entry, err ? static_cast<const char*>(err->GetBufferPointer()) : "?");
-            SafeRelease(err);
-            return ok;
-        };
-        ID3DBlob* b = nullptr;
-        if (!compile("vs", "vs_4_0", &b)) return false;
-        dev->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &s_vs);
-        SafeRelease(b);
-        struct { const char* entry; ID3D11PixelShader** out; } ps[] = {{"psDown", &s_psDown}, {"psBlur", &s_psBlur}, {"psComposite", &s_psComposite}};
-        for (auto& p : ps)
-        {
-            if (!compile(p.entry, "ps_4_0", &b)) return false;
-            dev->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, p.out);
-            SafeRelease(b);
-        }
+        dev->CreateVertexShader(backdrop_vs, sizeof(backdrop_vs), nullptr, &s_vs);
+        dev->CreatePixelShader(backdrop_psDown, sizeof(backdrop_psDown), nullptr, &s_psDown);
+        dev->CreatePixelShader(backdrop_psBlur, sizeof(backdrop_psBlur), nullptr, &s_psBlur);
+        dev->CreatePixelShader(backdrop_psComposite, sizeof(backdrop_psComposite), nullptr, &s_psComposite);
         D3D11_BUFFER_DESC cbd{};
         cbd.ByteWidth = 32, cbd.Usage = D3D11_USAGE_DYNAMIC, cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER, cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         dev->CreateBuffer(&cbd, nullptr, &s_cb);

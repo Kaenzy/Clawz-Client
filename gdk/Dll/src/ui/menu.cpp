@@ -14,6 +14,7 @@
 #include "config.h"
 #include "game.h"
 #include "uitree.h"
+#include "../modules/render/pauselimit.h"
 
 
 void ResearchVtableCount(const char* args); // game/research.cpp
@@ -24,9 +25,12 @@ void ResearchOptions();
 using namespace Ui;
 
 void TabListDebugShow(bool on); // modules/hud/tablist.cpp
+void WeatherDebugParticle(int type); // modules/world/weatherchanger.cpp
 void HotbarDebugTrace(); // modules/hud/hotbaranimations.cpp
 void SwingDebugHold(); // modules/player/hand.cpp
 #include "depth12.h"
+#include "world11.h"
+#include "blur.h"
 #include "camera.h"
 
 namespace Theme
@@ -395,8 +399,12 @@ namespace Menu
         if (!strcmp(name, "depthprobe")) return Depth12::Probe(300);
         if (!strcmp(name, "uiprobe")) return Depth12::UiProbe(1500);
         if (!strcmp(name, "batchlog")) return Depth12::BatchLog(40);
-        if (!strcmp(name, "blurstats")) return Depth12::WorldStats();
-        if (!strcmp(name, "turntest")) return Camera::DebugTurn(4.0);
+        if (!strcmp(name, "blurdepth")) return MotionBlur::DebugDepth();
+        if (!strcmp(name, "blurstats")) return Depth12::WorldStats(), World11::Stats();
+        if (!strncmp(name, "pausetest:", 10)) return void((UiTree::pretendPaused = name[10] != '0', PauseLimit::pretendInput = name[10] == '2' ? GetTickCount64() : 0)); // as if the pause screen were open; 2 = with the player at it until now
+        if (!strcmp(name, "fps")) return Log("fps: %.1f", State::fps.load());
+        if (!strncmp(name, "turntest", 8)) return Camera::DebugTurnFor(4.0, name[8] == ':' ? float(atof(name + 9)) : 90.f); // "turntest:<degrees per second>"
+        if (!strncmp(name, "particle:", 9)) return WeatherDebugParticle(int(strtol(name + 9, nullptr, 16))); // "particle:<hex type>": Weather Changer drops this one instead (0 = off)
         if (!strncmp(name, "tablist:", 8)) return TabListDebugShow(name[8] == '1'); // "tablist:1" shows the Tab List as if Tab were held
         if (!strcmp(name, "items")) // inventory, held item and armor of the local player
         {
@@ -565,6 +573,24 @@ namespace Menu
             if (eq && b) *b = atoi(eq + 1) != 0, GameOptions::Notify(id);
             return void(Log("page: bool option %x = %d", id, b ? int(*b) : -1));
         }
+        if (!strncmp(name, "optgame:", 8)) // "optgame:<hex id>=<int>": like the settings screen, on the game's own thread with its listeners
+        {
+            static std::atomic<int> s_id = 0, s_value = 0;
+            static bool s_added = false;
+            const char* eq = strchr(name, '=');
+            if (!eq) return;
+            s_value = atoi(eq + 1), s_id = int(strtol(name + 8, nullptr, 16));
+            if (!s_added)
+                s_added = true, Game::OnGameThread([] {
+                    const int id = s_id.exchange(0);
+                    int* v = id ? GameOptions::As<int>(id) : nullptr;
+                    if (!v) return;
+                    const int before = *v;
+                    *v = s_value;
+                    Log("page: option %x: %d -> %d, notified %d", id, before, *v, int(GameOptions::Notify(id)));
+                });
+            return;
+        }
         if (!strncmp(name, "fillname:", 9)) return World::ResearchFillName(name + 9);
         if (!strcmp(name, "matscan")) return World::ResearchMaterials();
         if (!strncmp(name, "optnotify:", 10)) return void(Log("page: notify -> %d", int(GameOptions::Notify(int(strtol(name + 10, nullptr, 16))))));
@@ -574,6 +600,8 @@ namespace Menu
             return;
         }
         if (!strncmp(name, "walk:", 5)) return void(Movement::debugWalk = name[5] == '1');
+        if (!strcmp(name, "inworld")) // in the background the game never captures the mouse: what only works in the world (Zoom, crosshair) does until it asks again
+            return void(State::gameCursorVisible = false);
         if (!strncmp(name, "nopause:", 8)) return Platform::SetNoPause(name[8] == '1');
         if (!strncmp(name, "vtcount:", 8)) return ResearchVtableCount(name + 8);
         if (!strncmp(name, "skin:", 5)) return void(Doll::debugSkin = atoi(name + 5)); // preview the skin of player n of the server's list, -1 = you

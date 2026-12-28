@@ -50,13 +50,14 @@ public partial class LauncherWindow : Window
     private string listError = ""; // why there is no list
     private Installation installation = Installation.Read();
     private bool launching, checking;
+    private bool updating, updateTried;
     private string launchError = "";
     private CancellationTokenSource? opening; // set while waiting for the game: closing the window is fine then
 
     public LauncherWindow()
     {
         InitializeComponent();
-        ClientVersion.Text = "Launcher " + typeof(LauncherWindow).Assembly.GetName().Version?.ToString(3);
+        ClientVersion.Text = LauncherVersion;
         Home.ShowCat(white: true);
         ShowClients(Catalog.Known());
         Loaded += async (_, _) =>
@@ -114,9 +115,30 @@ public partial class LauncherWindow : Window
         fetching = false;
         if (launching) return;
         ShowHome();
+        await UpdateAsync();
         if (clients.Count != 0) return;
         await Task.Delay(5000);
         if (IsVisible) await FetchAsync();
+    }
+
+    private static string LauncherVersion => "Launcher " + typeof(LauncherWindow).Assembly.GetName().Version?.ToString(3);
+
+    /// <summary>Once per start: the launcher of the newest release takes this one's place. If that doesn't work, this one just goes on.</summary>
+    private async Task UpdateAsync()
+    {
+        if (updateTried || launching || Catalog.Launcher == null) return;
+        updateTried = true;
+        updating = Updater.HasNewer;
+        ShowHome();
+        bool ready = await Updater.PrepareAsync();
+        updating = false;
+        if (ready)
+        {
+            Close();
+            return;
+        }
+        if (Updater.HasNewer) ClientVersion.Text = $"{LauncherVersion} ({Catalog.Launcher.Version} is on GitHub)";
+        ShowHome();
     }
 
     private void DragHeader(object sender, MouseButtonEventArgs e)
@@ -140,6 +162,12 @@ public partial class LauncherWindow : Window
     /// <summary>The hint and the Play button for the selected version.</summary>
     private void ShowHome()
     {
+        if (updating)
+        {
+            ShowStatus("Updating the launcher…");
+            Play.IsEnabled = false;
+            return;
+        }
         if (Selected is not VersionEntry selected)
         {
             ShowStatus(listError.Length != 0 ? listError : "Loading the versions…");

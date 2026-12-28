@@ -36,6 +36,23 @@ namespace HandStretch
         return z < -0.05f ? x / -z : 0.f;
     }
     inline void Widen(float* world, const float* view, float k, float slope) { Shear(world, view, k - 1.f, (k - 1.f) * slope); }
-    // From widened around one slope to widened around another.
-    inline void Reanchor(float* world, const float* view, float k, float from, float to) { Shear(world, view, 0.f, (k - 1.f) * (to - from)); }
+    // by * from = to: moves everything that is drawn on top of `from` over to `to`, whatever the game has multiplied to it since.
+    inline bool Between(const float* from, const float* to, float* by)
+    {
+        const float *a = from, *b = from + 4, *c = from + 8;
+        const float bc[3] = {b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]};
+        const float det = a[0] * bc[0] + a[1] * bc[1] + a[2] * bc[2];
+        if (!(det > 1e-9f || det < -1e-9f)) return false;
+        const float inverse[3][3] = {{bc[0] / det, bc[1] / det, bc[2] / det}, // rows
+                                     {(c[1] * a[2] - c[2] * a[1]) / det, (c[2] * a[0] - c[0] * a[2]) / det, (c[0] * a[1] - c[1] * a[0]) / det},
+                                     {(a[1] * b[2] - a[2] * b[1]) / det, (a[2] * b[0] - a[0] * b[2]) / det, (a[0] * b[1] - a[1] * b[0]) / det}};
+        for (int column = 0; column < 3; ++column)
+        {
+            for (int i = 0; i < 3; ++i) by[column * 4 + i] = to[i] * inverse[0][column] + to[4 + i] * inverse[1][column] + to[8 + i] * inverse[2][column];
+            by[column * 4 + 3] = 0.f;
+        }
+        for (int i = 0; i < 3; ++i) by[12 + i] = to[12 + i] - by[i] * from[12] - by[4 + i] * from[13] - by[8 + i] * from[14];
+        by[15] = 1.f;
+        return true;
+    }
 }

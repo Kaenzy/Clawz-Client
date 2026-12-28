@@ -26,7 +26,11 @@ namespace State
     inline std::atomic<bool> systemCursorShown = false;
 
     // Live input state for HUD modules (keystrokes, CPS), updated whether or not the menu is open.
-    inline std::atomic<bool> keyDown[256] = {};
+    inline std::atomic<bool> keyDown[256] = {}; // also while typing in the chat: what acts on it asks InWorldInput() too
+    inline void ReleaseKeys() // the window lost the focus: releases go elsewhere from now on, a held key would stay down
+    {
+        for (auto& k : keyDown) k = false;
+    }
     inline std::atomic<bool> mouseDown[2] = {};
     inline std::atomic<bool> trackMouse = false; // a HUD module needs mouse buttons while the menu is closed
     // Multiplier applied to the game's relative mouse movement (in-world look); Zoom lowers it.

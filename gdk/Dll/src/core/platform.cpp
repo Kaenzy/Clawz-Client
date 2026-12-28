@@ -24,23 +24,27 @@ namespace
     bool s_gameClip = false;
     RECT s_gameClipRect{};
     HCURSOR s_gameCursor = nullptr;
+    bool s_gameShowSeen = false; // the game has called ShowCursor since we are loaded: s_gameShow is what it wants, not a guess
     bool s_menuMode = false; // window thread: cursor currently held by the menu
 
     void UpdateGameCursorState() { State::gameCursorVisible = s_gameShow && !s_gameClip; }
 
     int WINAPI hkShowCursor(BOOL show)
     {
-        s_gameShow = show != FALSE;
+        s_gameShow = show != FALSE, s_gameShowSeen = true;
         UpdateGameCursorState();
         if (s_menuMode) return show ? 0 : -1; // keep ours visible; the call is replayed on close
         return oShowCursor(show);
     }
+    std::atomic<bool> s_noPause = false; // debug (clawz.page "nopause:1"): the game never sees focus loss
+
     BOOL WINAPI hkClipCursor(const RECT* rc)
     {
         s_gameClip = rc != nullptr;
         if (rc) s_gameClipRect = *rc;
         UpdateGameCursorState();
         if (s_menuMode) return TRUE;
+        if (rc && s_noPause && GetForegroundWindow() != s_hwnd) return TRUE; // the user works in another window: their mouse stays free
         return oClipCursor(rc);
     }
     HCURSOR WINAPI hkSetCursor(HCURSOR c)
@@ -58,6 +62,21 @@ namespace
             const int count = oShowCursor(shown);
             if (shown ? count >= 0 : count < 0) break;
         }
+    }
+
+    // The game has a screen open, but the arrow isn't there (hidden, or without an image): bring it back. Asked when the mouse
+    // moves over the window: Windows itself hides the arrow while somebody types, until then.
+    void KeepCursorVisible()
+    {
+#ifndef CLAWZ_HOST
+        if (s_menuMode || !s_gameShowSeen || !s_gameShow || s_gameClip || GetForegroundWindow() != s_hwnd) return;
+        CURSORINFO ci{sizeof ci};
+        if (!GetCursorInfo(&ci) || (ci.flags & CURSOR_SUPPRESSED) || ((ci.flags & CURSOR_SHOWING) && ci.hCursor)) return;
+        SetShown(true);
+        oSetCursor(s_gameCursor ? s_gameCursor : LoadCursorW(nullptr, MAKEINTRESOURCEW(32512) /* IDC_ARROW */));
+        static int told = 0;
+        if (told++ < 20) Log("platform: the cursor was missing in a screen (flags %lu, image %p), shown again", ci.flags, ci.hCursor);
+#endif
     }
 
     void ApplyMenuMode(bool open)
@@ -97,10 +116,9 @@ namespace
             s_gameClip ? "on" : "off");
     }
 
-    std::atomic<bool> s_noPause = false; // debug (clawz.page "nopause:1"): the game never sees focus loss
-
     LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     {
+        if (msg == WM_ACTIVATE) GameInputHooks::OnFocus(LOWORD(wp) != WA_INACTIVE); // at once, PollInput looks once a frame
         if (s_noPause && ((msg == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE) || (msg == WM_ACTIVATEAPP && !wp) || msg == WM_KILLFOCUS ||
                           (msg == WM_NCACTIVATE && !wp)))
             return msg == WM_NCACTIVATE ? TRUE : 0;
@@ -118,7 +136,9 @@ namespace
         if (msg == WM_ACTIVATE && s_menuMode && LOWORD(wp) != WA_INACTIVE) PostMessageW(hwnd, s_msgMenuMode, 1, 0);
         if (Menu::HandleMessage(hwnd, msg, wp, lp))
             return msg == WM_INPUT ? DefWindowProcW(hwnd, msg, wp, lp) : 0; // WM_INPUT needs DefWindowProc cleanup
-        return CallWindowProcW(s_origWndProc, hwnd, msg, wp, lp);
+        const LRESULT result = CallWindowProcW(s_origWndProc, hwnd, msg, wp, lp);
+        if (msg == WM_MOUSEMOVE) KeepCursorVisible(); // after the game has set its own
+        return result;
     }
 
     template <class T>
@@ -170,7 +190,10 @@ namespace Platform
         s_gameShow = (ci.flags & CURSOR_SHOWING) != 0;
         s_gameClip = clip.right - clip.left < wr.right - wr.left; // clipped to (part of) the window, not the desktop
         if (s_gameClip) s_gameClipRect = clip;
-        s_gameCursor = ci.hCursor;
+#ifdef CLAWZ_HOST
+        s_gameShow = true, s_gameClip = false; // not the real cursor: somebody may be playing meanwhile
+#endif
+        s_gameCursor = ci.hCursor ? ci.hCursor : LoadCursorW(nullptr, MAKEINTRESOURCEW(32512) /* IDC_ARROW */); // none while hidden: given back like that, the next screen would have no arrow
         UpdateGameCursorState();
 
         bool ok = HookExport("ShowCursor", &hkShowCursor, oShowCursor) & HookExport("ClipCursor", &hkClipCursor, oClipCursor) &

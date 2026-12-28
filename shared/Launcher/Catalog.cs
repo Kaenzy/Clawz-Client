@@ -25,7 +25,14 @@ internal static partial class Catalog
     {
         public int Format { get; init; }
         public Client[] Clients { get; init; } = [];
+        public LauncherFile? Launcher { get; init; }
     }
+
+    /// <summary>The launcher of the release (Updater).</summary>
+    internal sealed record LauncherFile(string Version, string Url, string Sha256);
+
+    /// <summary>Set by <see cref="FetchAsync"/>, also when the list itself needs a newer launcher.</summary>
+    internal static LauncherFile? Launcher { get; private set; }
 
     [GeneratedRegex(@"^[A-Za-z0-9]{1,40}$")] private static partial Regex NameRule();
     [GeneratedRegex(@"^\d{1,4}(\.\d{1,4}){1,3}$")] private static partial Regex VersionRule();
@@ -46,7 +53,7 @@ internal static partial class Catalog
     internal static List<Client> Known()
     {
         if (Client.Embedded() is Client inside) return [inside];
-        try { return Parse(File.ReadAllBytes(Folder is string folder ? Path.Combine(folder, "clients.json") : Saved)); }
+        try { return Usable(Read(File.ReadAllBytes(Folder is string folder ? Path.Combine(folder, "clients.json") : Saved))); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return []; }
     }
 
@@ -57,7 +64,10 @@ internal static partial class Catalog
         if (Folder != null) return Known();
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         byte[] json = await Http.GetByteArrayAsync(ListUrl, limit.Token);
-        var clients = Parse(json);
+        var list = Read(json);
+        Launcher = list?.Launcher is { Version: string version, Url: string url, Sha256: string hash } && VersionRule().IsMatch(version) &&
+            HashRule().IsMatch(hash) && url.StartsWith(Downloads, StringComparison.Ordinal) ? list.Launcher : null;
+        var clients = Usable(list);
         try
         {
             Directory.CreateDirectory(Client.Root);
@@ -67,12 +77,15 @@ internal static partial class Catalog
         return clients;
     }
 
-    // Folder and Name become paths, so nothing but the expected characters is let through.
-    private static List<Client> Parse(byte[] json)
+    private static ClientList? Read(byte[] json)
     {
-        ClientList? list;
-        try { list = JsonSerializer.Deserialize<ClientList>(json, Client.Json); }
+        try { return JsonSerializer.Deserialize<ClientList>(json, Client.Json); }
         catch (JsonException ex) { throw new InvalidDataException("The version list can’t be read.", ex); }
+    }
+
+    // Folder and Name become paths, so nothing but the expected characters is let through.
+    private static List<Client> Usable(ClientList? list)
+    {
         if (list?.Format > Format) throw new InvalidDataException("There is a new launcher. Get it from GitHub (link in Settings).");
         var clients = (list?.Clients ?? []).Where(client => VersionRule().IsMatch(client.Game) && NameRule().IsMatch(client.Name) && VersionRule().IsMatch(client.Folder) &&
             PackageRule().IsMatch(client.Package) && HashRule().IsMatch(client.Sha256) && client.Url.StartsWith(Downloads, StringComparison.Ordinal))
@@ -108,7 +121,7 @@ internal static partial class Catalog
         }
     }
 
-    private static async Task DownloadAsync(string url, string path, Action<int> percent, CancellationToken cancel)
+    internal static async Task DownloadAsync(string url, string path, Action<int> percent, CancellationToken cancel)
     {
         // The limit is for silence, not for the whole download: slow lines are fine.
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -128,7 +141,7 @@ internal static partial class Catalog
         }
     }
 
-    private static string HashOf(string path)
+    internal static string HashOf(string path)
     {
         try
         {

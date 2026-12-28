@@ -479,6 +479,9 @@ namespace Menu
         DWORD fgPid = 0;
         GetWindowThreadProcessId(fg, &fgPid);
         bool focused = fgPid == GetCurrentProcessId() || fg == GetAncestor(hwnd, GA_ROOT) || fg == GetParent(hwnd);
+        static bool s_wasFocused = true;
+        if (s_wasFocused && !focused) State::ReleaseKeys();
+        s_wasFocused = focused;
 
         if (focused)
         {

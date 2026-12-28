@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -19,6 +20,8 @@ namespace UiTree
     // A game screen (pause, settings, inventory...) is open; any thread. Screens render on another thread than
     // Present, so this ends two render passes after the last one was seen.
     bool GameScreenOpen();
+    bool PauseScreenOpen(); // the same for the pause screen alone
+    inline std::atomic<bool> pretendPaused = false; // clawz.page "pausetest:1"
     // Changes to what the game's controls draw (render thread, any screen: a filter checks itself which one is
     // rendering). Coordinates are UI units. Null members are skipped.
     struct DrawFilter

@@ -10,7 +10,7 @@
 namespace Camera
 {
     void Install(); // before the modules are created
-    void DebugTurn(double seconds); // clawz.page turntest
+    void DebugTurnFor(double seconds, float speed); // clawz.page turntest
     bool FovHooked();
     bool TurnHooked();
     DWORD RenderThread(); // thread that renders the world (renderLevel)

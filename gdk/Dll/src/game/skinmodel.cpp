@@ -173,7 +173,6 @@ namespace
     {
         SkinModel m;
         float tw = 64.f, th = 64.f;
-        float faceSize = 0.f, hatSize = 0.f;
 
         // A box in file coordinates. `uv` = box layout origin, or `faces` = {"north": {uv, uv_size}, ...}.
         void Cube(int bone, const float* origin, const float* size, const float* uv, const Json* faces, float inflate, bool mirror, const float* pivot,
@@ -222,17 +221,26 @@ namespace
                     q.uv[k][0] = c[k][0] / tw, q.uv[k][1] = c[k][1] / th;
                 }
                 m.quads.push_back(q);
-                // Tab List face: the front of the biggest box of the head, and of the layer over it.
-                const float area = size[0] * size[1];
-                const std::string& name = m.bones[bone].name;
-                const float rect[4] = {std::min(s.u0, s.u1) / tw, std::min(s.v0, s.v1) / th, std::max(s.u0, s.u1) / tw, std::max(s.v0, s.v1) / th};
-                if (i == 0 && name == "head" && inflate < 0.2f && area > faceSize) faceSize = area, memcpy(m.face, rect, sizeof rect);
-                if (i == 0 && (name == "hat" || (name == "head" && inflate >= 0.2f)) && area > hatSize) hatSize = area, memcpy(m.hat, rect, sizeof rect);
+                if (i == 0) Face(q, size[0] * size[1], inflate >= 0.2f);
             }
         }
 
+        // Tab List face: the front of the biggest box of the head, and of the layer over it. `q` faces the front.
+        void Face(const SkinModel::Quad& q, float area, bool layer)
+        {
+            const std::string& name = m.bones[q.bone].name;
+            const bool hat = name == "hat" || (name == "head" && layer);
+            float& best = hat ? m.hatSize : m.faceSize;
+            if ((!hat && name != "head") || area <= best) return;
+            best = area;
+            float* rect = hat ? m.hat : m.face;
+            rect[0] = rect[2] = q.uv[0][0], rect[1] = rect[3] = q.uv[0][1];
+            for (const auto& c : q.uv)
+                rect[0] = std::min(rect[0], c[0]), rect[1] = std::min(rect[1], c[1]), rect[2] = std::max(rect[2], c[0]), rect[3] = std::max(rect[3], c[1]);
+        }
+
         // "poly_mesh": free polygons. positions / normals / uvs are indexed by polys ([position, normal, uv] per
-        // corner) or used in order ("tri_list" / "quad_list"). TODO-VERIFY: v counted from the bottom.
+        // corner) or used in order ("tri_list" / "quad_list"). v counts from the bottom (Character Creator skins).
         void Mesh(int bone, const Json& mesh)
         {
             const Json *pos = mesh.Get("positions"), *uvs = mesh.Get("uvs"), *polys = mesh.Get("polys");
@@ -246,10 +254,22 @@ namespace
                 q.uv[k][0] = u, q.uv[k][1] = 1.f - v;
                 return true;
             };
-            auto add = [&](SkinModel::Quad& q, bool ok, size_t n) {
+            const Json* normals = mesh.Get("normals");
+            auto add = [&](SkinModel::Quad& q, bool ok, size_t n, size_t in) {
+                if (!ok) return;
                 if (n == 3) memcpy(q.p[3], q.p[2], sizeof q.p[3]), memcpy(q.uv[3], q.uv[2], sizeof q.uv[3]);
                 q.bone = bone;
-                if (ok) m.quads.push_back(q);
+                float want[3]{};
+                if (normals && in < normals->items.size() && normals->items[in].items.size() >= 3)
+                    for (int k = 0; k < 3; ++k) want[k] = float(normals->items[in].items[k].number) * (k == 2 ? -1.f : 1.f);
+                // Corners run clockwise seen from outside (the light depends on it); files mostly have them the other way.
+                const float a[3] = {q.p[2][0] - q.p[0][0], q.p[2][1] - q.p[0][1], q.p[2][2] - q.p[0][2]};
+                const float b[3] = {q.p[3][0] - q.p[1][0], q.p[3][1] - q.p[1][1], q.p[3][2] - q.p[1][2]};
+                const float cross[3] = {b[1] * a[2] - b[2] * a[1], b[2] * a[0] - b[0] * a[2], b[0] * a[1] - b[1] * a[0]};
+                if (cross[0] * want[0] + cross[1] * want[1] + cross[2] * want[2] < 0.f)
+                    std::swap(q.p[0], q.p[3]), std::swap(q.p[1], q.p[2]), std::swap(q.uv[0], q.uv[3]), std::swap(q.uv[1], q.uv[2]);
+                m.quads.push_back(q);
+                if (want[2] > 0.9f) Face(q, std::fabs(cross[2]) * 0.5f, false);
             };
             if (polys->type == Json::String)
             {
@@ -259,7 +279,7 @@ namespace
                     SkinModel::Quad q{};
                     bool ok = true;
                     for (size_t k = 0; k < n; ++k) ok = ok && corner(q, int(k), i + k, i + k);
-                    add(q, ok, n);
+                    add(q, ok, n, i);
                 }
                 return;
             }
@@ -271,7 +291,7 @@ namespace
                 bool ok = true;
                 for (size_t k = 0; k < n && ok; ++k)
                     ok = poly.items[k].items.size() >= 3 && corner(q, int(k), size_t(poly.items[k].items[0].number), size_t(poly.items[k].items[2].number));
-                add(q, ok, n);
+                add(q, ok, n, ok ? size_t(poly.items[0].items[1].number) : 0);
             }
         }
     };
@@ -411,13 +431,84 @@ namespace
         return std::make_shared<SkinModel>(std::move(b.m));
     }
 
-    // {"geometry": {"default": "geometry.name"}}
-    std::string DefaultGeometry(const std::string& patch)
+    // {"geometry": {"default": "geometry.name", "animated_face": "geometry.other"}}
+    std::string PatchGeometry(const std::string& patch, const char* key)
     {
-        size_t p = patch.find("\"default\"");
+        size_t p = patch.find('"' + std::string(key) + '"');
         if (p == std::string::npos || (p = patch.find(':', p)) == std::string::npos || (p = patch.find('"', p)) == std::string::npos) return {};
         const size_t e = patch.find('"', p + 1);
         return e == std::string::npos ? std::string() : patch.substr(p + 1, e - p - 1);
+    }
+
+    bool ReadPixels(uintptr_t data, uint32_t w, uint32_t h, std::string& out)
+    {
+        out.resize(size_t(w) * h * 4);
+        for (size_t off = 0; off < out.size(); off += 4096)
+            if (!Game::Read(reinterpret_cast<const void*>(data + off), out.data() + off, std::min<size_t>(4096, out.size() - off))) return false;
+        return true;
+    }
+
+    // Puts `part` (own texture of w x h) into the skin: its texture goes below the skin's, its quads onto the bones of the same name.
+    void Merge(Game::SkinImage& skin, SkinModel& m, const SkinModel& part, const std::string& pixels, unsigned w, unsigned h)
+    {
+        const unsigned width = std::max(skin.width, w), height = skin.height + h;
+        std::string all(size_t(width) * height * 4, char(0));
+        for (unsigned y = 0; y < skin.height; ++y) memcpy(&all[size_t(y) * width * 4], &skin.rgba[size_t(y) * skin.width * 4], size_t(skin.width) * 4);
+        for (unsigned y = 0; y < h; ++y) memcpy(&all[size_t(skin.height + y) * width * 4], &pixels[size_t(y) * w * 4], size_t(w) * 4);
+        const float ku = float(skin.width) / width, kv = float(skin.height) / height, pu = float(w) / width, pv = float(h) / height;
+        for (auto& q : m.quads)
+            for (auto& c : q.uv) c[0] *= ku, c[1] *= kv;
+        for (float* r : {m.face, m.hat}) r[0] *= ku, r[1] *= kv, r[2] *= ku, r[3] *= kv;
+
+        std::vector<int> bones(part.bones.size());
+        for (size_t i = 0; i < part.bones.size(); ++i)
+        {
+            const auto same = std::find_if(m.bones.begin(), m.bones.end(), [&](const auto& b) { return b.name == part.bones[i].name; });
+            bones[i] = static_cast<int>(same - m.bones.begin());
+            if (same != m.bones.end()) continue;
+            m.bones.push_back(part.bones[i]);
+            m.bones.back().parent = -1;
+        }
+        for (auto q : part.quads)
+        {
+            q.bone = bones[q.bone];
+            for (auto& c : q.uv) c[0] *= pu, c[1] = kv + c[1] * pv;
+            m.quads.push_back(q);
+        }
+        auto take = [&](float* to, float& size, const float* from, float other) {
+            if (other <= size) return;
+            size = other;
+            to[0] = from[0] * pu, to[1] = kv + from[1] * pv, to[2] = from[2] * pu, to[3] = kv + from[3] * pv;
+        };
+        take(m.face, m.faceSize, part.face, part.faceSize);
+        take(m.hat, m.hatSize, part.hat, part.hatSize);
+        skin.rgba = std::move(all), skin.width = width, skin.height = height;
+    }
+
+    // Character Creator skins keep the head (it blinks) and other moving parts outside the default geometry: a geometry
+    // of their own each, with a texture of all frames below each other. The geometry's texture coordinates are the first frame's.
+    void AddAnimated(uintptr_t impl, const Json& json, const std::string& patch, bool slim, Game::SkinImage& skin)
+    {
+        // AnimatedImageData (0x40): type +0, image +8 (width +4, height +8, pixels +0x20), number of frames +0x38
+        static constexpr const char* kKeys[] = {nullptr, "animated_face", "animated_32x32", "animated_128x128"};
+        uintptr_t at = 0, end = 0;
+        if (!Game::Read(impl + Off::kSkinAnimated, at) || !Game::Read(impl + Off::kSkinAnimated + 8, end) || !at || end < at || end - at > 8 * 0x40) return;
+        std::shared_ptr<SkinModel> merged;
+        for (; at + 0x40 <= end; at += 0x40)
+        {
+            uint32_t type = 0, w = 0, h = 0;
+            uintptr_t data = 0;
+            if (!Game::Read(at, type) || !Game::Read(at + 0xC, w) || !Game::Read(at + 0x10, h) || !Game::Read(at + 0x28, data)) return;
+            if (type < 1 || type > 3 || !data || w < 8 || h < 8 || w > 1024 || h > 4096) continue;
+            const std::string name = PatchGeometry(patch, kKeys[type]);
+            std::string parent, pixels;
+            if (name.empty() || !FindGeometry(json, name, parent, false)) continue;
+            const auto part = Build(json, name, slim);
+            if (!part || !ReadPixels(data, w, h, pixels)) continue;
+            if (!merged) merged = std::make_shared<SkinModel>(*skin.model);
+            Merge(skin, *merged, *part, pixels, w, h);
+        }
+        if (merged) skin.model = merged;
     }
 
     bool Geometry(uintptr_t impl, Json& out)
@@ -472,17 +563,17 @@ namespace Game
         if (w < 16 || h < 16 || w > 2048 || h > 2048) return false;
         out.id = ReadString(impl + kId);
         out.width = w, out.height = h;
-        out.rgba.resize(size_t(w) * h * 4);
-        for (size_t off = 0; off < out.rgba.size(); off += 4096)
-            if (!Read(reinterpret_cast<const void*>(data + off), out.rgba.data() + off, std::min<size_t>(4096, out.rgba.size() - off))) return false;
+        if (!ReadPixels(data, w, h, out.rgba)) return false;
 
-        out.geometry = DefaultGeometry(ReadString(impl + kResourcePatch));
+        const std::string patch = ReadString(impl + kResourcePatch);
+        out.geometry = PatchGeometry(patch, "default");
         if (out.geometry.empty()) out.geometry = ReadString(impl + kGeometryName);
         const std::string name = Lower(out.geometry);
         const bool slim = name.find("slim") != std::string::npos || (name.empty() && Lower(out.id).find("slim") != std::string::npos);
         Json json;
         if (Geometry(impl, json)) out.model = Build(json, out.geometry, slim);
         out.custom = out.model != nullptr;
+        if (out.model) AddAnimated(impl, json, patch, slim, out);
         if (!out.model) out.model = SkinModel::Classic(slim, h * 2 == w);
         return true;
     }

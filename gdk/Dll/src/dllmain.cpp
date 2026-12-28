@@ -1,14 +1,17 @@
 // Clawz for Minecraft Bedrock 1.26.51 and newer (GDK, Win32 window, RenderDragon on D3D12).
 // The client UI is Dear ImGui on D3D11: with a D3D12 swap chain it runs through D3D11On12 on the game's
 // direct command queue (captured in ExecuteCommandLists), drawing into wrapped back buffers; a D3D11
-// swap chain (the game's fallback renderer) is drawn into directly.
+// swap chain (the game's fallback renderer: old graphics cards, or a Windows whose d3d12.dll is broken) is drawn into
+// directly, with a device state of our own. So d3d12.dll is optional and must not be linked.
+#include <utility>
 #include <windows.h>
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <d3d11on12.h>
 #include "depth12.h"
 #include "world.h"
+#include "world11.h"
 #include <d3d12.h>
-#include <dxgi1_4.h>
+#include <dxgi1_6.h>
 #include "MinHook.h"
 #include "imgui.h"
 #include "imgui_impl_dx11.h"
@@ -19,6 +22,7 @@
 #include "build.h"
 #include "config.h"
 #include "blur.h"
+#include "modules/render/pauselimit.h"
 #include "backdrop.h"
 #include "icons.h"
 #include "doll.h"
@@ -77,6 +81,27 @@ namespace
     std::vector<Buffer> g_buffers;
     bool g_d3d12;
 
+    // D3D11 path: the context is the game's. Everything set on it while we draw goes into this state, the game's stays as it was.
+    ID3DDeviceContextState* g_ownState = nullptr;
+    ID3D11DeviceContext1* g_context1 = nullptr;
+    class OwnState
+    {
+    public:
+        OwnState() { if (g_ownState) g_context1->SwapDeviceContextState(g_ownState, &m_game); }
+        ~OwnState()
+        {
+            if (!m_game) return;
+            g_context->ClearState(); // ours: it would keep the back buffer, and the game couldn't resize it
+            g_context1->SwapDeviceContextState(m_game, nullptr);
+            m_game->Release();
+        }
+        OwnState(const OwnState&) = delete;
+        OwnState& operator=(const OwnState&) = delete;
+
+    private:
+        ID3DDeviceContextState* m_game = nullptr;
+    };
+
     void ReleaseBuffers()
     {
         for (Buffer& b : g_buffers)
@@ -85,10 +110,11 @@ namespace
             if (b.tex) b.tex->Release();
         }
         g_buffers.clear();
+        World11::Forget();
         if (g_d3d12) Depth12::ClearBackBuffers(); // a submit before the next Present must not use the old ones
         if (g_context)
         {
-            g_context->ClearState();
+            if (!g_ownState) g_context->ClearState();
             g_context->Flush();
         }
         g_tearingSwap = nullptr;
@@ -184,6 +210,7 @@ namespace
         return true;
     }
 
+    bool WorldPass11(ID3D11Texture2D* world);
     bool InitRenderer(IDXGISwapChain* swap)
     {
         if (SUCCEEDED(swap->GetDevice(IID_PPV_ARGS(&g_device12))))
@@ -204,7 +231,15 @@ namespace
         else if (SUCCEEDED(swap->GetDevice(IID_PPV_ARGS(&g_device))))
         {
             g_device->GetImmediateContext(&g_context);
-            Log("renderer: D3D11 swap chain");
+            ID3D11Device1* device1 = nullptr;
+            const D3D_FEATURE_LEVEL level = g_device->GetFeatureLevel();
+            const UINT flags = g_device->GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED ? D3D11_1_CREATE_DEVICE_CONTEXT_STATE_SINGLETHREADED : 0;
+            HRESULT hr = g_device->QueryInterface(IID_PPV_ARGS(&device1));
+            if (SUCCEEDED(hr)) hr = g_context->QueryInterface(IID_PPV_ARGS(&g_context1));
+            if (SUCCEEDED(hr)) hr = device1->CreateDeviceContextState(flags, &level, 1, D3D11_SDK_VERSION, __uuidof(ID3D11Device), nullptr, &g_ownState);
+            if (device1) device1->Release();
+            Log("renderer: D3D11 swap chain, own state %08lX", hr);
+            if (g_ownState) World11::Install(g_device, g_context, &WorldPass11); // else the finished frame is blurred
         }
         else
         {
@@ -302,18 +337,65 @@ namespace
         if (style != 3 || !State::blurKeepHudSharp) MotionBlur::ApplyCamera(g_device, g_context, image, CurrentBlurParams());
         if (style == 1 || style == 3) MotionBlur::ApplyClassic(g_device, g_context, image, State::motionBlur, g_frameDt);
     }
-    // The world pass (Depth12): motion blur on the world, before the game draws its UI on it.
-    bool WorldPassNeeded() { return PrepareMotionBlur(); }
-    void WorldPass(ID3D11Texture2D* world)
+    // The world pass (Depth12): motion blur and saturation on the world, before the game draws its UI on it.
+    bool g_blurWorld = false; // this world pass blurs
+    bool g_saturated = false; // this frame's world has its colors
+    bool SaturateWorld()
     {
-        if (State::blurNeedsDepth && g_d3d12)
+#ifdef CLAWZ_HOST
+        const bool inWorld = true;
+#else
+        const bool inWorld = !State::gameCursorVisible; // screens can cover the world, which looks like a wrong place
+#endif
+        return MotionBlur::saturation != 1.f && MotionBlur::saturateWorldOnly && inWorld;
+    }
+    bool WorldPassNeeded()
+    {
+        g_blurWorld = State::motionBlur > 0.f && State::blurKeepHudSharp && PrepareMotionBlur();
+        return g_blurWorld || SaturateWorld();
+    }
+    void BlurImage(ID3D11Texture2D* world)
+    {
+        if (State::blurNeedsDepth)
         {
             float a = 0.f, b = 0.f;
             const bool have = World::DepthProjection(a, b);
-            MotionBlur::SetDepth(have ? Depth12::Acquire(g_on12, g_device, static_cast<UINT>(g_width), static_cast<UINT>(g_height)) : nullptr, a, b);
+            ID3D11ShaderResourceView *hand = nullptr, *depth = !have ? nullptr : !g_d3d12 ? World11::Depth(hand) : Depth12::Acquire(g_on12, g_device, static_cast<UINT>(g_width), static_cast<UINT>(g_height), hand);
+            MotionBlur::SetDepth(depth, a, b, hand);
         }
         RunMotionBlur(world);
         MotionBlur::SetDepth(nullptr, 0.f, 0.f);
+    }
+    void WorldPass(ID3D11Texture2D* world)
+    {
+        if (g_blurWorld) BlurImage(world);
+        if (SaturateWorld()) MotionBlur::Saturate(g_device, g_context, world, MotionBlur::saturation), g_saturated = true;
+    }
+
+    // The same in a D3D11 game, inside one of its draws (World11). Never OwnState here: SwapDeviceContextState exchanges every function
+    // of the context until the next call (seen in its vtable), and the draw we are in goes on in the old one: black world, driver resets.
+    // The passes put back what they set (StateBackup in blur.cpp), copies and resolves set nothing.
+    ID3D11Texture2D* g_flat = nullptr; // a multisampled world, resolved
+    bool WorldPass11(ID3D11Texture2D* world)
+    {
+        if (g_unload || !WorldPassNeeded()) return false;
+        D3D11_TEXTURE2D_DESC d, have = {};
+        world->GetDesc(&d);
+        if (d.SampleDesc.Count == 1) return WorldPass(world), true;
+        ID3D11RenderTargetView* target = nullptr;
+        if (g_flat) g_flat->GetDesc(&have);
+        if (g_flat && (have.Width != d.Width || have.Height != d.Height || have.Format != d.Format)) g_flat->Release(), g_flat = nullptr;
+        if (FAILED(g_device->CreateRenderTargetView(world, nullptr, &target))) return false;
+        d.SampleDesc = {1, 0}, d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, d.MiscFlags = 0;
+        const bool ok = g_flat || SUCCEEDED(g_device->CreateTexture2D(&d, nullptr, &g_flat));
+        if (ok)
+        {
+            g_context->ResolveSubresource(g_flat, 0, world, 0, d.Format);
+            WorldPass(g_flat);
+            MotionBlur::Put(g_device, g_context, g_flat, target);
+        }
+        target->Release();
+        return ok;
     }
 
     void RenderFrame(IDXGISwapChain* swap)
@@ -321,6 +403,7 @@ namespace
         if (t_inPresent || g_unload || g_failed) return;
         t_inPresent = true;
         if (!g_ready) g_ready = InitRenderer(swap);
+        OwnState own;
         if (g_ready && FollowSwapChain(swap) && (!g_buffers.empty() || CreateBuffers(swap)))
         {
             UINT index = 0;
@@ -340,12 +423,12 @@ namespace
                 Game::Frame();
 
                 // Motion blur runs in the world pass, before the game's UI is drawn. Only with "Keep HUD sharp" off
-                // is it applied here, to the finished frame (which is also all a D3D11 swap chain offers).
+                // is it applied here, to the finished frame.
                 g_frameDt = io.DeltaTime;
                 static bool wanted = false; // off while the menu or a screen is open
-                if (const bool want = State::motionBlur > 0.f && State::blurKeepHudSharp; want != wanted)
+                if (const bool want = (State::motionBlur > 0.f && State::blurKeepHudSharp) || SaturateWorld(); want != wanted)
                     if (wanted = want) Depth12::RetryWorldPass();
-                const bool blur = State::motionBlur > 0.f, worldPass = blur && State::blurKeepHudSharp && g_d3d12 && !Depth12::WorldPassFails();
+                const bool blur = State::motionBlur > 0.f, worldPass = wanted && !(g_d3d12 ? Depth12::WorldPassFails() : World11::Fails());
                 if (g_d3d12)
                 {
                     Depth12::SetWorldPass(g_on12, g_device, g_context, &WorldPassNeeded, &WorldPass);
@@ -353,11 +436,15 @@ namespace
                     if (worldPass) Depth12::CheckFrame(b.tex);
                 }
                 if (!blur) MotionBlur::Reset();
-                else if (!worldPass && PrepareMotionBlur())
+                else if (!(worldPass && State::blurKeepHudSharp) && PrepareMotionBlur())
                 {
-                    WorldPass(b.tex);
+                    BlurImage(b.tex);
                     if (g_d3d12) Depth12::ReleaseFrame(g_on12);
                 }
+
+                // Also "World only" when this frame's world had no pass (its place is looked up, a screen is open): the colors would flash.
+                if (const float amount = MotionBlur::saturation; amount != 1.f && !g_saturated) MotionBlur::Saturate(g_device, g_context, b.tex, amount);
+                g_saturated = false;
 
                 Menu::PollInput(g_hwnd, g_width, g_height);
                 ImGui_ImplDX11_NewFrame();
@@ -367,7 +454,13 @@ namespace
                 ImGui::Render();
                 Backdrop::Apply(g_device, g_context, b.tex, b.rtv, Menu::BackdropBlur()); // frosted glass behind the menu
                 g_context->OMSetRenderTargets(1, &b.rtv, nullptr);
-                ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+                // Nothing to draw (HUD hidden while the game is paused): the backend would still map new buffers each frame, and
+                // without a draw D3D11On12 submits nothing, so it never gets them back (35 to 100 MB a second).
+                ImDrawData* const draw = ImGui::GetDrawData();
+                bool texture = false; // the font atlas changed
+                if (draw->Textures)
+                    for (const ImTextureData* t : *draw->Textures) texture |= t->Status != ImTextureStatus_OK;
+                if (draw->TotalVtxCount > 0 || texture) ImGui_ImplDX11_RenderDrawData(draw);
                 SaveScreenshotIfRequested(b.tex);
 
                 if (g_d3d12)
@@ -397,9 +490,8 @@ namespace
     }
 
     // Optional FPS cap: high-resolution timer for most of the wait, spin for the last ~1 ms.
-    void LimitFrameRate()
+    void LimitFrameRate(float cap)
     {
-        const float cap = State::fpsLimit;
         if (cap <= 0.f)
         {
             g_nextFrame = 0;
@@ -463,13 +555,27 @@ namespace
         SetEvent(g_modulesOff);
     }
 
+    void AskForTearing(IDXGISwapChain* swap);
+    bool g_released = false;
+    std::atomic<int> g_releaseState = 0; // 1 = asked for, 2 = under way or done
+    const HANDLE g_graphicsOff = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    void ReleaseInPresent();
     void BeforePresent(IDXGISwapChain* swap, UINT& sync, UINT& flags)
     {
         if (flags & DXGI_PRESENT_TEST) return;
         g_presentThread = GetCurrentThreadId();
-        if (g_unload) SwitchModulesOff();
+        if (g_unload) SwitchModulesOff(), ReleaseInPresent();
         Watchdog::Beat();
+#ifdef CLAWZ_DEV
+        static ULONGLONG lastFrame = 0; // short freezes, the watchdog only knows the long ones
+        if (const ULONGLONG now = GetTickCount64(); swap == g_swap)
+        {
+            if (lastFrame && now - lastFrame > 250) Log("hitch: %llu ms without a frame", now - lastFrame);
+            lastFrame = now;
+        }
+#endif
         RenderFrame(swap);
+        if (swap == g_swap) World11::EndFrame((State::motionBlur > 0.f || SaturateWorld()) && !g_unload);
         ApplyFrameLatency(swap);
         static int logged = -1; // the game's own sync interval, 100 = module off
         if (const int now = State::vsyncOff ? static_cast<int>(sync) : 100; now != logged && swap == g_swap)
@@ -477,10 +583,16 @@ namespace
             if (now != 100) Log("present: unlocked, the game asked for sync %u, flags %X", sync, flags);
             logged = now;
         }
+        if (swap == g_swap)
+        {
+            float cap = State::vsyncOff ? State::fpsLimit.load() : 0.f;
+            if (const float pause = PauseLimit::fps; pause > 0.f && UiTree::PauseScreenOpen() && !Menu::IsOpen() && !g_unload && PauseLimit::Away(g_hwnd)) cap = cap > 0.f ? std::min(cap, pause) : pause;
+            LimitFrameRate(cap);
+        }
         if (!State::vsyncOff) return;
-        if (swap == g_swap) LimitFrameRate();
         sync = 0;
         if (TearingAllowed(swap)) flags |= DXGI_PRESENT_ALLOW_TEARING;
+        else AskForTearing(swap);
     }
 
     HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* swap, UINT sync, UINT flags)
@@ -507,9 +619,128 @@ namespace
         return hr;
     }
 
+    // Unlock FPS, the part the game leaves out: its swap chain doesn't allow tearing, and in a window about as big as the monitor
+    // Windows then gives its three buffers back at the pace of the refresh: 120 FPS on a 60 Hz monitor with sync 0 (measured with a
+    // test window, tearing: 2177). The flag can only be set when a chain is made. So the game is sent through its own resize
+    // once (it finds another size than its last one): there it has waited for the GPU and let go of the buffers, and takes
+    // everything from the chain in its renderer again. In place of the resize the chain is replaced by one with the flag.
+    struct GameChain { IDXGISwapChain** swap; HANDLE* waitable; UINT *flags, *width; };
+    bool FindGameChain(GameChain& c)
+    {
+#ifdef CLAWZ_HOST
+        static const auto host = reinterpret_cast<void (*)(void*)>(GetProcAddress(GetModuleHandleW(nullptr), "HostChain"));
+        host(&c);
+        return true;
+#else
+        uintptr_t r = 0, swap = 0;
+        if (!g_d3d12)
+        {
+            if (!Game::Read(Game::Base() + Off::kRenderer11, r) || !r || !Game::Read(r + Off::kRenderer11Swap, swap)) return false;
+            c = {reinterpret_cast<IDXGISwapChain**>(r + Off::kRenderer11Swap), nullptr, reinterpret_cast<UINT*>(Game::Base() + Off::kRenderer11SwapFlags),
+                 reinterpret_cast<UINT*>(r + Off::kRenderer11Resolution)};
+            return true;
+        }
+        if (!Game::Read(Game::Base() + Off::kRenderer, r) || !r || !Game::Read(r + Off::kRendererSwap, swap)) return false;
+        c = {reinterpret_cast<IDXGISwapChain**>(r + Off::kRendererSwap), reinterpret_cast<HANDLE*>(r + Off::kRendererWaitable), reinterpret_cast<UINT*>(r + Off::kRendererSwapFlags),
+             reinterpret_cast<UINT*>(r + Off::kRendererResolution)};
+        return true;
+#endif
+    }
+    // What the game's next resizes pass; they fail when it doesn't match the chain. D3D11: a constant in its code, which
+    // therefore stays right when the client is unloaded.
+    bool SetGameFlags(const GameChain& c, UINT flags)
+    {
+        DWORD old = 0;
+        if (!g_d3d12 && !VirtualProtect(c.flags, sizeof(UINT), PAGE_EXECUTE_READWRITE, &old)) return false;
+        *c.flags = flags;
+        if (!g_d3d12) VirtualProtect(c.flags, sizeof(UINT), old, &old), FlushInstructionCache(GetCurrentProcess(), c.flags, sizeof(UINT));
+        return true;
+    }
+    IDXGISwapChain* g_replace = nullptr;      // the chain to replace at its next resize
+    IDXGISwapChain* g_replaceTried = nullptr; // compared only: once per chain
+
+    // Present thread, once the game's VSync is off.
+    void AskForTearing(IDXGISwapChain* swap)
+    {
+        if (swap != g_swap || swap == g_replaceTried) return;
+        g_replaceTried = swap;
+        GameChain c;
+        DXGI_SWAP_CHAIN_DESC d{};
+        BOOL full = FALSE, can = FALSE;
+        IDXGIFactory5* factory = nullptr;
+        if (SUCCEEDED(swap->GetParent(IID_PPV_ARGS(&factory))))
+        {
+            if (FAILED(factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &can, sizeof can))) can = FALSE;
+            factory->Release();
+        }
+        swap->GetFullscreenState(&full, nullptr);
+        if (!can || full || FAILED(swap->GetDesc(&d)) || !FindGameChain(c) || *c.swap != swap || *c.flags != d.Flags)
+            return Log("present: the swap chain stays without tearing (supported %d, fullscreen %d)", can, full);
+        g_replace = swap;
+        *c.width ^= 1;
+    }
+
+    // In the game's resize, nothing of ours holds the chain any more. False = nothing was changed. queue: D3D11 = the device.
+    bool ReplaceChain(IDXGISwapChain3* swap, UINT count, UINT w, UINT h, DXGI_FORMAT fmt, UINT flags, IUnknown* queue)
+    {
+        GameChain c;
+        IDXGISwapChain1* old = swap;
+        DXGI_SWAP_CHAIN_DESC1 d{};
+        DXGI_SWAP_CHAIN_FULLSCREEN_DESC full{};
+        HWND hwnd = nullptr;
+        IDXGIFactory2* factory = nullptr;
+        if (!oCreateForHwnd || !queue || !FindGameChain(c) || *c.swap != swap || FAILED(old->GetDesc1(&d)) || FAILED(old->GetHwnd(&hwnd)) || FAILED(old->GetFullscreenDesc(&full)) ||
+            FAILED(old->GetParent(IID_PPV_ARGS(&factory))))
+            return false;
+        old->AddRef();
+        const ULONG others = old->Release() - 1;
+        if (others) return factory->Release(), Log("present: the swap chain stays without tearing, %lu others hold it", others), false;
+        UINT latency = 0;
+        const bool waits = (d.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) != 0;
+        if (waits) swap->GetMaximumFrameLatency(&latency);
+        d.Width = w, d.Height = h, d.BufferCount = count ? count : d.BufferCount, d.Format = fmt == DXGI_FORMAT_UNKNOWN ? d.Format : fmt;
+        old->Release(); // Windows allows one chain per window
+        if (!g_d3d12) g_context->Flush(); // D3D11 lets go of it only then
+        IDXGISwapChain1* made = nullptr;
+        HRESULT hr = E_FAIL;
+        for (const UINT extra : {UINT(DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING), 0u})
+        {
+            d.Flags = flags | extra;
+            hr = oCreateForHwnd(factory, queue, hwnd, &d, &full, nullptr, &made);
+            Log("present: swap chain made again, %ux%u flags %X -> %08lX", w, h, d.Flags, hr);
+            if (SUCCEEDED(hr)) break;
+        }
+        factory->Release();
+        IDXGISwapChain4* now = nullptr;
+        if (made && FAILED(made->QueryInterface(IID_PPV_ARGS(&now)))) now = nullptr;
+        if (now) made->Release();
+        *c.swap = now ? now : static_cast<IDXGISwapChain*>(made);
+        if (!made) return true; // the game goes on without a picture; the log says why
+        if (!SetGameFlags(c, d.Flags)) Log("present: the game's resize flags could not be changed (%lu)", GetLastError());
+        if (waits && now && c.waitable)
+        {
+            now->SetMaximumFrameLatency(latency);
+            const HANDLE before = *c.waitable;
+            *c.waitable = now->GetFrameLatencyWaitableObject();
+            if (before && before != INVALID_HANDLE_VALUE) CloseHandle(before);
+        }
+        g_replaceTried = *c.swap;
+        return true;
+    }
+
     HRESULT STDMETHODCALLTYPE hkResizeBuffers(IDXGISwapChain* swap, UINT count, UINT w, UINT h, DXGI_FORMAT fmt, UINT flags)
     {
         ReleaseBuffers();
+        if (!g_d3d12 && g_replace && std::exchange(g_replace, nullptr) == swap && g_swap == swap)
+        {
+            IDXGISwapChain3* swap3 = nullptr;
+            if (SUCCEEDED(swap->QueryInterface(IID_PPV_ARGS(&swap3))))
+            {
+                swap3->Release(); // the game's reference keeps it
+                ForgetSwapChain();
+                if (ReplaceChain(swap3, count, w, h, fmt, flags, g_device)) return S_OK;
+            }
+        }
         return oResizeBuffers(swap, count, w, h, fmt, flags);
     }
 
@@ -517,6 +748,15 @@ namespace
                                                const UINT* mask, IUnknown* const* queues)
     {
         ReleaseBuffers();
+        if (g_replace && std::exchange(g_replace, nullptr) == swap)
+        {
+            if (g_swap == swap)
+            {
+                IUnknown* const queue = queues ? queues[0] : nullptr;
+                ForgetSwapChain();
+                if (ReplaceChain(swap, count, w, h, fmt, flags, queue)) return S_OK;
+            }
+        }
         return oResizeBuffers1(swap, count, w, h, fmt, flags, mask, queues);
     }
 
@@ -524,6 +764,8 @@ namespace
                                               const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* full, IDXGIOutput* output, IDXGISwapChain1** out)
     {
         if (g_swap && hwnd == g_hwnd) ForgetSwapChain();
+        g_replace = g_replaceTried = nullptr; // the new chain can get the old one's address
+        if (GameChain c; hwnd == g_hwnd && !g_d3d12 && desc && FindGameChain(c) && *c.flags != desc->Flags) SetGameFlags(c, desc->Flags);
         const HRESULT hr = oCreateForHwnd(factory, device, hwnd, desc, full, output, out);
         Log("renderer: the game created a swap chain, %ux%u flags %X -> %08lX", desc ? desc->Width : 0, desc ? desc->Height : 0, desc ? desc->Flags : 0, hr);
         return hr;
@@ -585,8 +827,16 @@ namespace
             ctx->Release();
             dev->Release();
         }
+        // Missing or broken in some Windows; the game runs on D3D11 there, so no message box about it either.
+        DWORD errorMode = 0;
+        SetThreadErrorMode(SEM_FAILCRITICALERRORS, &errorMode);
+        const HMODULE d3d12 = LoadLibraryW(L"d3d12.dll");
+        const DWORD error = d3d12 ? 0 : GetLastError();
+        SetThreadErrorMode(errorMode, nullptr);
+        const auto createDevice = d3d12 ? reinterpret_cast<PFN_D3D12_CREATE_DEVICE>(GetProcAddress(d3d12, "D3D12CreateDevice")) : nullptr;
+        if (!createDevice) Log("renderer: no d3d12.dll (error %lu)", error);
         ID3D12Device* dev12 = nullptr;
-        if (SUCCEEDED(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&dev12))))
+        if (createDevice && SUCCEEDED(createDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&dev12))))
         {
             D3D12_COMMAND_QUEUE_DESC qd = {};
             qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
@@ -601,6 +851,51 @@ namespace
         }
         Log("renderer: swap chain functions %s, ExecuteCommandLists %s", ok ? "found" : "MISSING", g_targets[4] ? "found" : "MISSING");
         return ok;
+    }
+
+    // Everything of ours on the graphics device. A D3D11 game's context is its render thread's alone: calls from another thread at the
+    // same time hang both in the driver (seen in 1.26.71 when the client was replaced). So there it runs in the game's Present.
+    void ReleaseGraphics()
+    {
+        if (std::exchange(g_released, true)) return;
+        if (g_ready)
+        {
+            MotionBlur::Release();
+            Depth12::Shutdown();
+            World11::Release();
+            if (g_flat) g_flat->Release();
+            Backdrop::Release();
+            Doll::Release();
+            Icons::Release();
+            ImGui_ImplDX11_Shutdown();
+            ImGui::DestroyContext();
+        }
+        ReleaseBuffers();
+        if (g_swap3) g_swap3->Release();
+        if (g_on12) g_on12->Release();
+        if (g_ownState) g_ownState->Release();
+        if (g_context1) g_context1->Release();
+        if (g_context) g_context->Release();
+        if (g_device) g_device->Release();
+        if (g_device12) g_device12->Release();
+        g_swap3 = nullptr, g_on12 = nullptr, g_ownState = nullptr, g_context1 = nullptr, g_context = nullptr, g_device = nullptr, g_device12 = nullptr, g_flat = nullptr;
+        g_ready = false;
+    }
+    // Present thread / our own; the one that takes it does it.
+    void ReleaseInPresent()
+    {
+        int asked = 1;
+        if (!g_releaseState.compare_exchange_strong(asked, 2)) return;
+        ReleaseGraphics();
+        SetEvent(g_graphicsOff);
+    }
+    void AskForRelease()
+    {
+        if (g_d3d12 || !g_context) return; // drawing through D3D11On12 the context is ours
+        g_releaseState = 1;
+        if (WaitForSingleObject(g_graphicsOff, 2000) == WAIT_OBJECT_0) return;
+        int asked = 1; // no frame for 2 s: the game isn't using it
+        if (!g_releaseState.compare_exchange_strong(asked, 0)) WaitForSingleObject(g_graphicsOff, INFINITE);
     }
 
     DWORD WINAPI MainThread(LPVOID)
@@ -644,27 +939,13 @@ namespace
         Watchdog::Shutdown();
         Game::Shutdown();
         Platform::Uninstall();
+        AskForRelease();
         MH_DisableHook(MH_ALL_HOOKS);
         Sleep(250); // let any in-flight Present / window message leave our code
 
         Modules::Shutdown();
         Sleep(100);
-        if (g_ready)
-        {
-            MotionBlur::Release();
-            Depth12::Shutdown();
-            Backdrop::Release();
-            Doll::Release();
-            Icons::Release();
-            ImGui_ImplDX11_Shutdown();
-            ImGui::DestroyContext();
-        }
-        ReleaseBuffers();
-        if (g_swap3) g_swap3->Release();
-        if (g_on12) g_on12->Release();
-        if (g_context) g_context->Release();
-        if (g_device) g_device->Release();
-        if (g_device12) g_device12->Release();
+        ReleaseGraphics();
         if (ID3D12CommandQueue* q = g_queue) q->Release();
         MH_Uninitialize();
         FreeLibraryAndExitThread(g_module, 0);

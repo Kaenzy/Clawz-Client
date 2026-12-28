@@ -1,6 +1,16 @@
 #include "blur.h"
 #include "menu.h"
-#include <d3dcompiler.h>
+#include <algorithm>
+#include <string>
+#include <d3d11.h>
+#include "blur_vs.h"
+#include "blur_psCopy.h"
+#include "blur_psSaturate.h"
+#include "blur_psCamera.h"
+#include "blur_psNatural.h"
+#include "blur_psMask.h"
+#include "blur_psDepthMs.h"
+#include "blur_psDepthOne.h"
 #include <cmath>
 #include <cstring>
 
@@ -8,8 +18,17 @@ namespace
 {
     ID3D11VertexShader* s_vs;
     ID3D11PixelShader* s_psCopy;   // classic: copy the frame (blended into the accumulation)
+    ID3D11PixelShader* s_psSaturate;
     ID3D11PixelShader* s_psCamera; // camera: directional blur
-    ID3D11PixelShader* s_psNatural; // natural: the same along one refresh of the monitor, like an eye sees it
+    ID3D11PixelShader *s_psNatural, *s_psMask; // natural: the same along one refresh of the monitor, like an eye sees it
+    ID3D11PixelShader *s_psDepthMs, *s_psDepthOne; // depth with several samples / one, and the hand's, into s_plain
+    ID3D11ShaderResourceView* s_handSrv;           // not owned, like s_depthSrv
+    ID3D11Texture2D* s_plain;
+    ID3D11ShaderResourceView* s_plainSrv;
+    ID3D11RenderTargetView* s_plainRtv;
+    ID3D11Texture2D* s_mask;                   // ... and what of the image doesn't take part
+    ID3D11ShaderResourceView* s_maskSrv;
+    ID3D11RenderTargetView* s_maskRtv;
     ID3D11Buffer* s_cb;
     ID3D11SamplerState *s_point, *s_linear;
     ID3D11BlendState* s_blend;
@@ -36,126 +55,25 @@ namespace
         p = nullptr;
     }
 
-    const char* kShader = R"(
-        struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
-        V vs(uint id : SV_VertexID)
-        {
-            V o;
-            o.uv = float2((id << 1) & 2, id & 2);
-            o.pos = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1);
-            return o;
-        }
-
-        Texture2D frame : register(t0);
-        Texture2D depthTex : register(t1);
-        SamplerState smp : register(s0);
-        SamplerState pointSmp : register(s1);
-
-        float4 psCopy(V i) : SV_Target { return frame.Sample(smp, i.uv); }
-
-        cbuffer Blur : register(b0)
-        {
-            float4 m0, m1, m2;   // current view -> previous view rotation rows
-            float4 trans;        // translation (xyz)
-            float4 proj;         // xScale, yScale, depthA, depthB
-            float4 flags;        // maxLen, useDepth
-        };
-
-        // Interleaved gradient noise (Jimenez 2014): per-pixel jitter that hides sample banding.
-        float Ign(float2 p) { return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715)))); }
-
-        float Distance(float2 uv)
-        {
-            float den = depthTex.SampleLevel(pointSmp, uv, 0).r - proj.z; // 0 = the sky
-            float z = abs(den) > 1e-7 ? proj.w / den : 2048.0;
-            return z > 0.0 ? clamp(z, 0.05, 2048.0) : 2048.0;
-        }
-        float World(float z) { return smoothstep(0.6, 1.4, z); } // 0 = the hand, which moves with the camera
-
-        // Reproject a pixel (distance z) into the previous camera; its screen motion is the blur vector.
-        float2 Motion(float2 uv, float z)
-        {
-            float2 ndc = float2(uv.x * 2 - 1, 1 - uv.y * 2);
-            float3 p = float3(ndc.x * z / proj.x, ndc.y * z / proj.y, z);
-            float3 q = float3(dot(m0.xyz, p), dot(m1.xyz, p), dot(m2.xyz, p)) + trans.xyz * World(z);
-            q.z = max(q.z, 0.05);
-            float2 prev = float2(q.x * proj.x / q.z, q.y * proj.y / q.z);
-            float2 vel = (ndc - prev) * float2(0.5, -0.5);
-            float len = length(vel);
-            return len > flags.x ? vel * (flags.x / len) : vel;
-        }
-
-        // Natural: every pixel is the average of its way during one refresh, all parts of it equally (what the eye does with
-        // a screen that shows more), in linear light, with as many samples as the way is long. The hand stays sharp.
-        float4 psNatural(V i) : SV_Target
-        {
-            float2 vel;
-            if (flags.y > 0.5)
-            {
-                float2 px = fwidth(i.uv); // the nearest neighbour counts, so edges move with what is in front
-                float z = min(Distance(i.uv), min(min(Distance(i.uv + float2(px.x, 0)), Distance(i.uv - float2(px.x, 0))),
-                                                  min(Distance(i.uv + float2(0, px.y)), Distance(i.uv - float2(0, px.y)))));
-                vel = Motion(i.uv, z) * World(z);
-            }
-            else vel = Motion(i.uv, 2048.0);
-            float len = length(vel);
-            if (len < 3e-5) return frame.SampleLevel(smp, i.uv, 0); // with its alpha: the game may put the image over another one
-            int count = clamp((int)ceil(len * 250.0), 6, 100);
-            float3 sum = 0;
-            [loop] for (int k = 0; k < count; ++k)
-            {
-                float3 c = frame.SampleLevel(smp, i.uv + vel * ((k + Ign(i.pos.xy + float2(k, k * 1.4))) / count - 0.5), 0).rgb;
-                sum += c * c;
-            }
-            return float4(sqrt(sum / count), frame.SampleLevel(smp, i.uv, 0).a);
-        }
-
-        float4 psCamera(V i) : SV_Target
-        {
-            float2 vel = Motion(i.uv, flags.y > 0.5 ? Distance(i.uv) : 1.0);
-            if (dot(vel, vel) < 1e-9) return frame.SampleLevel(smp, i.uv, 0); // with its alpha: the game may put the image over another one
-
-            float jitter = (Ign(i.pos.xy) - 0.5) / 15.0;
-            float3 sum = 0;
-            float total = 0;
-            [unroll] for (int k = 0; k < 16; ++k)
-            {
-                float t = k / 15.0 - 0.5 + jitter;
-                float w = max(1.0 - abs(t) * 1.6, 0.05); // tent: the streak fades out softly
-                sum += frame.SampleLevel(smp, i.uv + vel * t, 0).rgb * w;
-                total += w;
-            }
-            return float4(sum / total, frame.SampleLevel(smp, i.uv, 0).a);
-        }
-    )";
+    struct Constants // cbuffer Blur
+    {
+        float rotation[3][4], translation[4], proj[4], flags[4], lastProj[4], natural[4], axes[3][4];
+        float lo[MotionBlur::kMaxActors][4], hi[MotionBlur::kMaxActors][4], tags[MotionBlur::kMaxTags][8];
+    };
 
     bool CreatePipeline(ID3D11Device* dev)
     {
-        ID3DBlob *vsb = nullptr, *pcb = nullptr, *pmb = nullptr, *pnb = nullptr, *err = nullptr;
-        auto compile = [&](const char* entry, const char* target, ID3DBlob** out) {
-            return SUCCEEDED(D3DCompile(kShader, strlen(kShader), "blur", nullptr, nullptr, entry, target,
-                                        D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, out, &err));
-        };
-        if (!compile("vs", "vs_4_0", &vsb) || !compile("psCopy", "ps_4_0", &pcb) || !compile("psCamera", "ps_4_0", &pmb) || !compile("psNatural", "ps_4_0", &pnb))
-        {
-            Log("blur: shader compile failed: %s", err ? static_cast<const char*>(err->GetBufferPointer()) : "?");
-            SafeRelease(err);
-            SafeRelease(vsb);
-            SafeRelease(pcb);
-            SafeRelease(pmb);
-            return false;
-        }
-        dev->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &s_vs);
-        dev->CreatePixelShader(pcb->GetBufferPointer(), pcb->GetBufferSize(), nullptr, &s_psCopy);
-        dev->CreatePixelShader(pmb->GetBufferPointer(), pmb->GetBufferSize(), nullptr, &s_psCamera);
-        dev->CreatePixelShader(pnb->GetBufferPointer(), pnb->GetBufferSize(), nullptr, &s_psNatural);
-        vsb->Release();
-        pcb->Release();
-        pmb->Release();
-        pnb->Release();
+        dev->CreateVertexShader(blur_vs, sizeof(blur_vs), nullptr, &s_vs);
+        dev->CreatePixelShader(blur_psCopy, sizeof(blur_psCopy), nullptr, &s_psCopy);
+        dev->CreatePixelShader(blur_psSaturate, sizeof(blur_psSaturate), nullptr, &s_psSaturate);
+        dev->CreatePixelShader(blur_psCamera, sizeof(blur_psCamera), nullptr, &s_psCamera);
+        dev->CreatePixelShader(blur_psNatural, sizeof(blur_psNatural), nullptr, &s_psNatural);
+        dev->CreatePixelShader(blur_psMask, sizeof(blur_psMask), nullptr, &s_psMask);
+        dev->CreatePixelShader(blur_psDepthMs, sizeof(blur_psDepthMs), nullptr, &s_psDepthMs);
+        dev->CreatePixelShader(blur_psDepthOne, sizeof(blur_psDepthOne), nullptr, &s_psDepthOne);
 
         D3D11_BUFFER_DESC cbd = {};
-        cbd.ByteWidth = 6 * 16;
+        cbd.ByteWidth = sizeof(Constants);
         cbd.Usage = D3D11_USAGE_DYNAMIC;
         cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
@@ -186,7 +104,7 @@ namespace
         D3D11_DEPTH_STENCIL_DESC dd = {};
         dd.DepthEnable = FALSE;
         dev->CreateDepthStencilState(&dd, &s_noDepth);
-        return s_vs && s_psCopy && s_psCamera && s_psNatural && s_cb && s_point && s_linear && s_blend && s_raster && s_noDepth;
+        return s_vs && s_psCopy && s_psSaturate && s_psCamera && s_psNatural && s_psMask && s_psDepthMs && s_psDepthOne && s_cb && s_point && s_linear && s_blend && s_raster && s_noDepth;
     }
 
     void ReleaseTextures()
@@ -197,6 +115,12 @@ namespace
         SafeRelease(s_frame);
         SafeRelease(s_temp);
         SafeRelease(s_accum);
+        SafeRelease(s_maskSrv);
+        SafeRelease(s_maskRtv);
+        SafeRelease(s_mask);
+        SafeRelease(s_plainSrv);
+        SafeRelease(s_plainRtv);
+        SafeRelease(s_plain);
         s_primed = false;
     }
 
@@ -237,6 +161,14 @@ namespace
         if (FAILED(dev->CreateShaderResourceView(s_frame, &sv, &s_frameSrv)) || FAILED(dev->CreateRenderTargetView(s_temp, &rv, &s_tempRtv)) ||
             FAILED(dev->CreateRenderTargetView(s_accum, &rv, &s_accumRtv)))
             return false;
+        td.Format = DXGI_FORMAT_R8G8_UNORM;
+        if (FAILED(dev->CreateTexture2D(&td, nullptr, &s_mask)) || FAILED(dev->CreateShaderResourceView(s_mask, nullptr, &s_maskSrv)) ||
+            FAILED(dev->CreateRenderTargetView(s_mask, nullptr, &s_maskRtv)))
+            return false;
+        td.Format = DXGI_FORMAT_R32_FLOAT;
+        if (FAILED(dev->CreateTexture2D(&td, nullptr, &s_plain)) || FAILED(dev->CreateShaderResourceView(s_plain, nullptr, &s_plainSrv)) ||
+            FAILED(dev->CreateRenderTargetView(s_plain, nullptr, &s_plainRtv)))
+            return false;
         s_width = back.Width;
         s_height = back.Height;
         s_format = back.Format;
@@ -259,7 +191,7 @@ namespace
         UINT stencilRef = 0;
         ID3D11VertexShader* vs = nullptr;
         ID3D11PixelShader* ps = nullptr;
-        ID3D11ShaderResourceView* srv[2] = {};
+        ID3D11ShaderResourceView* srv[3] = {};
         ID3D11SamplerState* samplers[2] = {};
         ID3D11Buffer* cb = nullptr;
         ID3D11InputLayout* layout = nullptr;
@@ -274,7 +206,7 @@ namespace
             c->OMGetDepthStencilState(&depth, &stencilRef);
             c->VSGetShader(&vs, nullptr, nullptr);
             c->PSGetShader(&ps, nullptr, nullptr);
-            c->PSGetShaderResources(0, 2, srv);
+            c->PSGetShaderResources(0, 3, srv);
             c->PSGetSamplers(0, 2, samplers);
             c->PSGetConstantBuffers(0, 1, &cb);
             c->IAGetInputLayout(&layout);
@@ -289,13 +221,13 @@ namespace
             c->OMSetDepthStencilState(depth, stencilRef);
             c->VSSetShader(vs, nullptr, 0);
             c->PSSetShader(ps, nullptr, 0);
-            c->PSSetShaderResources(0, 2, srv);
+            c->PSSetShaderResources(0, 3, srv);
             c->PSSetSamplers(0, 2, samplers);
             c->PSSetConstantBuffers(0, 1, &cb);
             c->IASetInputLayout(layout);
             c->IASetPrimitiveTopology(topology);
             SafeRelease(rtv); SafeRelease(dsv); SafeRelease(raster); SafeRelease(blend); SafeRelease(depth);
-            SafeRelease(vs); SafeRelease(ps); SafeRelease(srv[0]); SafeRelease(srv[1]);
+            SafeRelease(vs); SafeRelease(ps); SafeRelease(srv[0]); SafeRelease(srv[1]); SafeRelease(srv[2]);
             SafeRelease(samplers[0]); SafeRelease(samplers[1]); SafeRelease(cb); SafeRelease(layout);
         }
     };
@@ -326,7 +258,7 @@ namespace
     }
 
     void FullscreenPass(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target, ID3D11PixelShader* ps, ID3D11SamplerState* sampler,
-                        ID3D11ShaderResourceView* depth, ID3D11BlendState* blend, const FLOAT* blendFactor)
+                        ID3D11ShaderResourceView* depth, ID3D11BlendState* blend, const FLOAT* blendFactor, ID3D11ShaderResourceView* mask = nullptr)
     {
         StateBackup saved;
         saved.Save(ctx);
@@ -340,14 +272,14 @@ namespace
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->VSSetShader(s_vs, nullptr, 0);
         ctx->PSSetShader(ps, nullptr, 0);
-        ID3D11ShaderResourceView* srvs[2] = {s_frameSrv, depth};
-        ctx->PSSetShaderResources(0, 2, srvs);
+        ID3D11ShaderResourceView* srvs[3] = {s_frameSrv, depth, mask};
+        ctx->PSSetShaderResources(0, 3, srvs);
         ID3D11SamplerState* samplers[2] = {sampler, s_point};
         ctx->PSSetSamplers(0, 2, samplers);
         ctx->PSSetConstantBuffers(0, 1, &s_cb);
         ctx->Draw(3, 0);
-        ID3D11ShaderResourceView* none[2] = {};
-        ctx->PSSetShaderResources(0, 2, none); // unbind before s_frame / depth are written again
+        ID3D11ShaderResourceView* none[3] = {};
+        ctx->PSSetShaderResources(0, 3, none); // unbind before s_frame / depth are written again
         saved.Restore(ctx);
     }
 }
@@ -355,9 +287,49 @@ namespace
 namespace MotionBlur
 {
     void Reset() { s_primed = false; }
-    void SetDepth(ID3D11ShaderResourceView* depth, float a, float b)
+    static bool s_debugDepth = false;
+    void DebugDepth() { s_debugDepth = true; }
+    static void LogDepth(ID3D11Device* dev, ID3D11DeviceContext* ctx, const CameraParams& p)
     {
-        s_depthSrv = depth, s_depthA = a, s_depthB = b;
+        s_debugDepth = false;
+        ID3D11Texture2D* read[2] = {};
+        ID3D11Texture2D* from[2] = {s_plain, s_mask};
+        D3D11_MAPPED_SUBRESOURCE m[2] = {};
+        bool ok = true;
+        for (int i = 0; i < 2 && ok; ++i)
+        {
+            D3D11_TEXTURE2D_DESC d;
+            from[i]->GetDesc(&d);
+            d.Usage = D3D11_USAGE_STAGING, d.BindFlags = 0, d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            ok = SUCCEEDED(dev->CreateTexture2D(&d, nullptr, &read[i]));
+            if (ok) ctx->CopyResource(read[i], from[i]), ok = SUCCEEDED(ctx->Map(read[i], 0, D3D11_MAP_READ, 0, &m[i]));
+        }
+        Log("blurdepth: a %.6f b %.6f, scale %.3f %.3f, third person %d, %d actors, strength %.2f", s_depthA, s_depthB, p.xScale, p.yScale, p.thirdPerson, p.actors, p.strength);
+        for (int i = 0; i < std::min(p.actors, 3); ++i) Log("blurdepth: actor %.2f %.2f %.2f .. %.2f %.2f %.2f", p.lo[i][0], p.lo[i][1], p.lo[i][2], p.hi[i][0], p.hi[i][1], p.hi[i][2]);
+        Log("blurdepth: right %.2f %.2f %.2f up %.2f %.2f %.2f forward %.2f %.2f %.2f", p.axes[0], p.axes[1], p.axes[2], p.axes[3], p.axes[4], p.axes[5], p.axes[6], p.axes[7], p.axes[8]);
+        for (int y = 1; y < 10 && ok; ++y)
+        {
+            std::string line;
+            for (int x = 1; x < 10; ++x)
+            {
+                const UINT px = s_width * x / 10, py = s_height * y / 10;
+                const float d = reinterpret_cast<const float*>(static_cast<const uint8_t*>(m[0].pData) + py * m[0].RowPitch)[px], den = d - s_depthA;
+                const uint8_t* k = static_cast<const uint8_t*>(m[1].pData) + py * m[1].RowPitch + px * 2;
+                char t[64];
+                snprintf(t, sizeof t, " %.5f=%.1f/%d%d", d, std::fabs(den) > 1e-7f ? s_depthB / den : 9999.f, k[0] / 255, k[1] / 255);
+                line += t;
+            }
+            Log("blurdepth: %d%%:%s", y * 10, line.c_str());
+        }
+        for (int i = 0; i < 2; ++i)
+        {
+            if (m[i].pData) ctx->Unmap(read[i], 0);
+            SafeRelease(read[i]);
+        }
+    }
+    void SetDepth(ID3D11ShaderResourceView* depth, float a, float b, ID3D11ShaderResourceView* hand)
+    {
+        s_depthSrv = depth, s_handSrv = hand, s_depthA = a, s_depthB = b;
     }
 
     void ApplyCamera(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D* backBuffer, const CameraParams& p)
@@ -366,23 +338,45 @@ namespace MotionBlur
         ID3D11Texture2D* back = Prepare(dev, backBuffer);
         if (!back) return;
         const bool depth = p.useDepth && s_depthSrv;
-        D3D11_MAPPED_SUBRESOURCE mapped;
-        if (SUCCEEDED(ctx->Map(s_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+        if (depth)
         {
-            const float data[24] = {
-                p.m[0], p.m[1], p.m[2], 0.f,
-                p.m[3], p.m[4], p.m[5], 0.f,
-                p.m[6], p.m[7], p.m[8], 0.f,
-                depth ? p.t[0] : 0.f, depth ? p.t[1] : 0.f, depth ? p.t[2] : 0.f, 0.f,
-                p.xScale, p.yScale, s_depthA, s_depthB,
-                p.natural ? 0.4f : 0.12f, depth ? 1.f : 0.f, 0.f, 0.f,
-            };
-            memcpy(mapped.pData, data, sizeof data);
-            ctx->Unmap(s_cb, 0);
+            D3D11_SHADER_RESOURCE_VIEW_DESC d;
+            s_depthSrv->GetDesc(&d);
+            const bool several = d.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2DMS;
+            FullscreenPass(ctx, s_plainRtv, several ? s_psDepthMs : s_psDepthOne, s_point, s_depthSrv, nullptr, nullptr, s_handSrv);
+            s_depthSrv = s_plainSrv, s_handSrv = nullptr;
         }
-        ctx->CopyResource(s_frame, back);
-        FullscreenPass(ctx, s_tempRtv, p.natural ? s_psNatural : s_psCamera, s_linear, depth ? s_depthSrv : nullptr, nullptr, nullptr);
-        ctx->CopyResource(back, s_temp);
+        Constants c = {};
+        for (int i = 0; i < 9; ++i) c.rotation[i / 3][i % 3] = p.m[i], c.axes[i / 3][i % 3] = p.axes[i];
+        for (int i = 0; i < 3 && depth; ++i) c.translation[i] = p.t[i];
+        c.proj[0] = p.xScale, c.proj[1] = p.yScale, c.proj[2] = s_depthA, c.proj[3] = s_depthB;
+        c.flags[0] = p.natural ? 0.4f : 0.12f, c.flags[1] = depth ? 1.f : 0.f, c.flags[2] = static_cast<float>(p.tags), c.flags[3] = p.ownTag ? 1.f : 0.f;
+        c.lastProj[0] = p.lastXScale, c.lastProj[1] = p.lastYScale;
+        c.natural[0] = p.strength, c.natural[1] = p.thirdPerson ? 1.f : 0.f, c.natural[2] = static_cast<float>(p.actors);
+        memcpy(c.lo, p.lo, sizeof c.lo), memcpy(c.hi, p.hi, sizeof c.hi), memcpy(c.tags, p.tag, sizeof c.tags);
+        const auto constants = [&](float step) {
+            c.natural[3] = step;
+            D3D11_MAPPED_SUBRESOURCE mapped;
+            if (FAILED(ctx->Map(s_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
+            memcpy(mapped.pData, &c, sizeof c);
+            ctx->Unmap(s_cb, 0);
+        };
+        const auto pass = [&](ID3D11PixelShader* ps, float step) {
+            constants(step);
+            ctx->CopyResource(s_frame, back);
+            FullscreenPass(ctx, s_tempRtv, ps, s_linear, depth ? s_depthSrv : nullptr, nullptr, nullptr, depth && p.natural ? s_maskSrv : nullptr);
+            ctx->CopyResource(back, s_temp);
+        };
+        if (!p.natural) pass(s_psCamera, 0.f);
+        else if (!depth) pass(s_psNatural, 0.f);
+        else
+        {
+            constants(0.f);
+            FullscreenPass(ctx, s_maskRtv, s_psMask, s_point, s_depthSrv, nullptr, nullptr);
+            if (s_debugDepth) LogDepth(dev, ctx, p);
+            if (p.thirdPerson) pass(s_psNatural, 0.f);
+            else pass(s_psNatural, 1.f), pass(s_psNatural, 2.f);
+        }
         back->Release();
     }
 
@@ -408,6 +402,24 @@ namespace MotionBlur
         back->Release();
     }
 
+    void Saturate(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D* image, float amount)
+    {
+        ID3D11Texture2D* back = Prepare(dev, image);
+        if (!back) return;
+        D3D11_MAPPED_SUBRESOURCE mapped;
+        if (SUCCEEDED(ctx->Map(s_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+        {
+            Constants c = {};
+            c.natural[0] = amount;
+            memcpy(mapped.pData, &c, sizeof c);
+            ctx->Unmap(s_cb, 0);
+            ctx->CopyResource(s_frame, back);
+            FullscreenPass(ctx, s_tempRtv, s_psSaturate, s_point, nullptr, nullptr, nullptr);
+            ctx->CopyResource(back, s_temp);
+        }
+        back->Release();
+    }
+
     void Put(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D* image, ID3D11RenderTargetView* target)
     {
         ID3D11Texture2D* from = Prepare(dev, image);
@@ -422,8 +434,12 @@ namespace MotionBlur
         ReleaseTextures();
         SafeRelease(s_vs);
         SafeRelease(s_psCopy);
+        SafeRelease(s_psSaturate);
         SafeRelease(s_psCamera);
         SafeRelease(s_psNatural);
+        SafeRelease(s_psMask);
+        SafeRelease(s_psDepthMs);
+        SafeRelease(s_psDepthOne);
         s_depthSrv = nullptr;
         SafeRelease(s_cb);
         SafeRelease(s_point);

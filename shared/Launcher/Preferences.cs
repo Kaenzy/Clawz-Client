@@ -14,6 +14,9 @@ internal static class Preferences
     /// <summary>Why the last sync didn't work.</summary>
     internal static string? SyncError { get => Read("syncError"); set => Write("syncError", value?.ReplaceLineEndings(" ")); }
 
+    /// <summary>A newer launcher that doesn't start on this PC: not tried again.</summary>
+    internal static string? FailedLauncher { get => Read("failedLauncher"); set => Write("failedLauncher", value); }
+
     private static string? Read(string key) => Lines().FirstOrDefault(line => line.StartsWith(key + "=", StringComparison.Ordinal))?[(key.Length + 1)..].Trim();
 
     private static void Write(string key, string? value)

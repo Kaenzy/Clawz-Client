@@ -80,9 +80,12 @@ internal static class Injector
                     canFreePath = true;
                     if (!Native.GetExitCodeThread(thread, out uint result))
                         return $"The load result could not be read ({Marshal.GetLastWin32Error()}).";
-                    return result == 0 ? "LoadLibrary failed inside the game." : null;
+                    if (result != 0) return null;
                 }
                 finally { Native.CloseHandle(thread); }
+
+                // It didn't load: again, this time watching for the reason. That can also just work, if a scan was holding the file.
+                return LoadFailure.Retry(client, game, process, loadLibrary, remote, dll, out canFreePath);
             }
             finally
             {

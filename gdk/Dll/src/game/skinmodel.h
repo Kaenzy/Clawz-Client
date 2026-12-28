@@ -27,6 +27,7 @@ struct SkinModel
     std::vector<Quad> quads;
     float face[4] = {8 / 64.f, 8 / 64.f, 16 / 64.f, 16 / 64.f}; // front of the head in the texture (u0 v0 u1 v1)
     float hat[4] = {};                                         // same of the layer over it, empty = none
+    float faceSize = 0.f, hatSize = 0.f;                       // their areas, 0 = the geometry has none
 
     static std::shared_ptr<const SkinModel> Classic(bool slim, bool legacy); // legacy = 64 x 32 texture
 };

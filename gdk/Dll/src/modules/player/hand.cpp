@@ -4,6 +4,11 @@
 //   the world matrix stack is multiplied by the viewmodel transform for the call and put back afterwards.
 //   ctx +0x28 = ScreenContext, +0x18 -> MatrixPtr block, world stack at +0x40 = MSVC deque<mat4> (one
 //   matrix per block): map +0x48, map size +0x50, offset +0x58, size +0x60, dirty byte +0x78.
+// - While an item is used the game's packs also show the left arm (player.render_controllers.json: leftArm if
+//   !query.item_is_charged && 0 < variable.item_use_normalized < 1). It is meant for loading a crossbow, the only item with
+//   a pose for it; with food or a bow it is just outside the picture, until the hand is moved. While we move it,
+//   query.item_is_charged says yes for these items: that hides the arm, nothing else reads it for them. The same for the arm that
+//   holds a map in the left hand when the two hands are moved differently: the arm is drawn with the right hand, the map isn't.
 // - Mob::getCurrentSwingDuration (int(Mob*), 6 ticks plus haste / mining fatigue) for the swing speed.
 #include "common.h"
 #include "sigs.h"
@@ -18,32 +23,54 @@ namespace
     class Viewmodel : public Module
     {
     public:
-        Viewmodel() : Module("Viewmodel", "Move, rotate and scale your hand and held item", Category::Player)
+        Viewmodel() : Module("Viewmodel", "Move, rotate and scale each hand and its item", Category::Player)
         {
-            settings.push_back(Setting::MakeSlider("Position X", 0.f, -1.5f, 1.5f, "%.2f").In("POSITION", "X"));
-            settings.push_back(Setting::MakeSlider("Position Y", 0.f, -1.5f, 1.5f, "%.2f").In("POSITION", "Y"));
-            settings.push_back(Setting::MakeSlider("Position Z", 0.f, -1.5f, 1.5f, "%.2f").In("POSITION", "Z"));
-            settings.push_back(Setting::MakeSlider("Rotation X", 0.f, -180.f, 180.f, "%.0f°").In("ROTATION", "X"));
-            settings.push_back(Setting::MakeSlider("Rotation Y", 0.f, -180.f, 180.f, "%.0f°").In("ROTATION", "Y"));
-            settings.push_back(Setting::MakeSlider("Rotation Z", 0.f, -180.f, 180.f, "%.0f°").In("ROTATION", "Z"));
-            settings.push_back(Setting::MakeSlider("Scale", 1.f, 0.3f, 2.f, "%.2fx").In("SIZE", "Scale"));
+            settings.push_back(Setting::MakeToggle("Lock both hands", false).Descs({"Each hand has its own settings", "The left hand mirrors the right one"}));
+            // The right hand's names are the ones from before the left hand had its own: saved settings stay.
+            static const char* kNames[2][7] = {
+                {"Position X", "Position Y", "Position Z", "Rotation X", "Rotation Y", "Rotation Z", "Scale"},
+                {"Left position X", "Left position Y", "Left position Z", "Left rotation X", "Left rotation Y", "Left rotation Z", "Left scale"}};
+            for (int hand = 0; hand < 2; ++hand)
+                for (int i = 0; i < 7; ++i)
+                    settings.push_back((i < 3   ? Setting::MakeSlider(kNames[hand][i], 0.f, -1.5f, 1.5f, "%.2f")
+                                        : i < 6 ? Setting::MakeSlider(kNames[hand][i], 0.f, -180.f, 180.f, "%.0f°")
+                                                : Setting::MakeSlider(kNames[hand][i], 1.f, 0.3f, 2.f, "%.2fx"))
+                                           .In(hand ? "LEFT HAND" : "RIGHT HAND", kNames[0][i]));
+        }
+        enum { kLock, kRight, kLeft = kRight + 7 };
+        bool SettingVisible(int i) const override { return i < kLeft || !settings[kLock].on; }
+
+        struct Pose { float v[7]; }; // position, rotation in degrees, scale
+        Pose Right() const { return Read(kRight); }
+        // Locked: the right hand's mirror image, so both go outwards, up, forwards... together.
+        Pose Left() const
+        {
+            if (!settings[kLock].on) return Read(kLeft);
+            Pose p = Read(kRight);
+            for (int i : {0, 4, 5}) p.v[i] = -p.v[i];
+            return p;
+        }
+        // Whether the left arm, which the game draws with the right hand, would be in the wrong place.
+        bool Apart() const
+        {
+            const Pose a = Right(), b = Left();
+            return memcmp(a.v, b.v, sizeof a.v) != 0;
         }
 
         // M = M * T * pivot * Ry * Rx * Rz * S * pivot^-1 (camera space: x right, y up, -z forward; rotation
         // and scale around the held item's usual spot, not the camera).
-        void Apply(float* m) const
+        static void Apply(float* m, const Pose& pose, const float* pivot)
         {
             constexpr float kDeg = 3.14159265f / 180.f;
-            const float x = settings[3].value * kDeg, y = settings[4].value * kDeg, z = settings[5].value * kDeg, s = settings[6].value;
+            const float x = pose.v[3] * kDeg, y = pose.v[4] * kDeg, z = pose.v[5] * kDeg, s = pose.v[6];
             const float cx = std::cos(x), sx = std::sin(x), cy = std::cos(y), sy = std::sin(y), cz = std::cos(z), sz = std::sin(z);
-            const float t[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, settings[0].value, settings[1].value, settings[2].value, 1};
+            const float t[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, pose.v[0], pose.v[1], pose.v[2], 1};
             const float ry[16] = {cy, 0, -sy, 0, 0, 1, 0, 0, sy, 0, cy, 0, 0, 0, 0, 1};
             const float rx[16] = {1, 0, 0, 0, 0, cx, sx, 0, 0, -sx, cx, 0, 0, 0, 0, 1};
             const float rz[16] = {cz, sz, 0, 0, -sz, cz, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
             const float sc[16] = {s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1};
-            const float px = 0.56f, py = -0.52f, pz = -0.72f;
-            const float toPivot[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, px, py, pz, 1};
-            const float fromPivot[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -px, -py, -pz, 1};
+            const float toPivot[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, pivot[0], pivot[1], pivot[2], 1};
+            const float fromPivot[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -pivot[0], -pivot[1], -pivot[2], 1};
             float a[16];
             Mul4(t, toPivot, a);
             Mul4(a, ry, a);
@@ -52,6 +79,14 @@ namespace
             Mul4(a, sc, a);
             Mul4(a, fromPivot, a);
             Mul4(m, a, m);
+        }
+
+    private:
+        Pose Read(int first) const
+        {
+            Pose p;
+            for (int i = 0; i < 7; ++i) p.v[i] = settings[first + i].value;
+            return p;
         }
     };
     Viewmodel* s_viewmodel;
@@ -172,14 +207,16 @@ namespace
         return Top(block + stack);
     }
 
-    // "Stretch hand" widens each hand where it is. Both are drawn by the same call: the main hand's place is used for all of it,
-    // and the matrix the game pushes for the off hand alone is moved over to the off hand's place.
-    struct Stretching
+    // The game draws both hands in one call, on one world matrix. That one is made the right hand's; what belongs to the left hand
+    // is moved from there to where the left hand should be (its own Viewmodel, its own place for "Stretch hand", no Swing):
+    // - items: the world matrix is pushed for them alone (hkPush),
+    // - attachables (shield, trident, crossbow...): drawn with the player's model, one call per slot (hkAttachable).
+    thread_local const float* t_toLeft = nullptr;
+    void MoveToLeft(float* top, uint8_t* dirty)
     {
-        float k = 1.f, main = 0.f, off = 0.f;
-        float view[16];
-    };
-    thread_local const Stretching* t_stretching = nullptr;
+        Mul4(t_toLeft, top, top);
+        *dirty = 1;
+    }
     const uint8_t* s_offhandReturn = nullptr;
     using PushFn = void*(__fastcall*)(void* stack, void* a, void* b, void* c); // MatrixStack::push, with or without a matrix
     PushFn oPush;
@@ -187,16 +224,59 @@ namespace
     {
         const void* from = _ReturnAddress();
         void* result = oPush(stack, a, b, c);
-        if (from == s_offhandReturn && t_stretching)
-            if (float* top = Top(reinterpret_cast<uintptr_t>(stack)))
-                HandStretch::Reanchor(top, t_stretching->view, t_stretching->k, t_stretching->main, t_stretching->off);
+        if (from == s_offhandReturn && t_toLeft)
+            if (float* top = Top(reinterpret_cast<uintptr_t>(stack))) MoveToLeft(top, static_cast<uint8_t*>(stack) + 0x38);
         return result;
+    }
+    using AttachableFn = void(__fastcall*)(void* self, void* item, const int* slot, const uintptr_t* params, void* actor);
+    AttachableFn oAttachable;
+    void __fastcall hkAttachable(void* self, void* item, const int* slot, const uintptr_t* params, void* actor)
+    {
+        constexpr int kOffHandSlot = 6;
+        uint8_t* dirty = nullptr;
+        float* top = t_toLeft && *slot == kOffHandSlot ? StackTop(params[0], kWorldStack, dirty) : nullptr;
+        if (!top) return oAttachable(self, item, slot, params, actor);
+        float saved[16];
+        memcpy(saved, top, sizeof saved);
+        MoveToLeft(top, dirty);
+        oAttachable(self, item, slot, params, actor);
+        memcpy(top, saved, sizeof saved);
+        *dirty = 1;
     }
     // A map is held in both hands, in the middle of the screen: that is where it is widened from.
     bool HoldsMap()
     {
         char held[64] = "";
         return Game::HeldItem(held, sizeof held) && !strcmp(held, "filled_map");
+    }
+
+    // Ticks of use left (Player vtable slot, ItemInUseComponent::mDuration).
+    int UseRemaining(uintptr_t player)
+    {
+        __try { return reinterpret_cast<int(__fastcall*)(uintptr_t)>((*reinterpret_cast<void***>(player))[Off::kItemUseDuration])(player); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    }
+    bool HoldsCrossbow()
+    {
+        char held[64] = "";
+        return Game::HeldItem(held, sizeof held) && strstr(held, "crossbow");
+    }
+    bool LoadsCrossbow(uintptr_t player) { return player && UseRemaining(player) > 0 && HoldsCrossbow(); }
+    bool UsesOtherThanCrossbow(uintptr_t player) { return player && UseRemaining(player) > 0 && !HoldsCrossbow(); }
+
+    thread_local uintptr_t t_hideLeftArm = 0; // the player whose hand is being drawn
+    using ChargedFn = const void*(__fastcall*)(void* self, uintptr_t params, const uintptr_t* args);
+    ChargedFn oCharged;
+    const void* __fastcall hkCharged(void* self, uintptr_t params, const uintptr_t* args)
+    {
+        alignas(16) static const struct { int type = 0, pad = 0; float value = 1.f; char rest[0x100] = {}; } yes; // a number, laid out as the game's own
+        if (t_hideLeftArm && args[0] == args[1] && *reinterpret_cast<const uintptr_t*>(params + 0x38) == t_hideLeftArm)
+        {
+            static bool logged = false;
+            if (!logged) logged = true, Log("hand: left arm hidden");
+            return &yes;
+        }
+        return oCharged(self, params, args);
     }
 
     using RenderFn = void(__fastcall*)(void*, void*, void*, uint8_t);
@@ -209,26 +289,27 @@ namespace
         float* top = (s_viewmodel && s_viewmodel->enabled) || styled || stretch != 1.f ? StackTop(reinterpret_cast<uintptr_t>(ctx), kWorldStack, dirty) : nullptr;
         float saved[16];
         if (top) memcpy(saved, top, sizeof saved);
-        if (top && s_viewmodel && s_viewmodel->enabled) s_viewmodel->Apply(top);
-        Stretching stretching;
+        const bool moved = top && s_viewmodel && s_viewmodel->enabled;
+        float left[16], toLeft[16];
+        if (top) memcpy(left, saved, sizeof left);
+        if (moved)
+        {
+            Viewmodel::Apply(top, s_viewmodel->Right(), HandStretch::kGrip);
+            Viewmodel::Apply(left, s_viewmodel->Left(), HandStretch::kOffGrip);
+        }
         if (stretch != 1.f) // the hand has its own projection
         {
             uint8_t* viewDirty = nullptr;
             const float* view = top ? StackTop(reinterpret_cast<uintptr_t>(ctx), kViewStack, viewDirty) : nullptr;
+            float slope = 0.f, leftSlope = 0.f;
             if (view)
             {
-                memcpy(stretching.view, view, sizeof stretching.view);
-                stretching.k = stretch;
-                if (!HoldsMap())
-                {
-                    stretching.main = HandStretch::Slope(top, view, HandStretch::kGrip);
-                    stretching.off = HandStretch::Slope(top, view, HandStretch::kOffGrip);
-                }
-                HandStretch::Widen(top, view, stretch, stretching.main);
-                t_stretching = &stretching;
+                if (!HoldsMap()) slope = HandStretch::Slope(top, view, HandStretch::kGrip), leftSlope = HandStretch::Slope(left, view, HandStretch::kOffGrip);
+                HandStretch::Widen(top, view, stretch, slope);
+                HandStretch::Widen(left, view, stretch, leftSlope);
             }
             static bool logged = false;
-            if (!logged) logged = true, Log("hand: widened x%.3f in place, matrices %s, grip at %.2f / %.2f", stretch, view ? "found" : "NOT found", stretching.main, stretching.off);
+            if (!logged) logged = true, Log("hand: widened x%.3f in place, matrices %s, grip at %.2f / %.2f", stretch, view ? "found" : "NOT found", slope, leftSlope);
         }
         const uintptr_t player = Game::LocalPlayer();
         float anim = 0.f, prev = 0.f;
@@ -241,8 +322,11 @@ namespace
             Game::Write(player + kAttackAnimPrev, 0.f);
         }
         if (top) *dirty = 1;
+        if (top && HandStretch::Between(top, left, toLeft)) t_toLeft = toLeft;
+        t_hideLeftArm = top && (moved && s_viewmodel->Apart() ? !LoadsCrossbow(player) : UsesOtherThanCrossbow(player)) ? player : 0;
         oRender(self, ctx, r8, flags);
-        t_stretching = nullptr;
+        t_hideLeftArm = 0;
+        t_toLeft = nullptr;
         if (zeroed)
         {
             Game::Write(player + kAttackAnim, anim);
@@ -281,6 +365,8 @@ Module* CreateViewmodel()
         s_offhandReturn = call + 5;
         Hook(call + 5 + *reinterpret_cast<int32_t*>(call + 1), &hkPush, reinterpret_cast<void**>(&oPush), "MatrixStack::push");
     }
+    Hook(Sigs::Resolve(Sigs::RenderAttachable), &hkAttachable, reinterpret_cast<void**>(&oAttachable), "DataDrivenModel::renderAttachableNoChecks");
+    Hook(Sigs::Resolve(Sigs::ItemIsCharged), &hkCharged, reinterpret_cast<void**>(&oCharged), "query.item_is_charged");
     return s_viewmodel;
 }
 

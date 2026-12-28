@@ -34,6 +34,24 @@ namespace Sigs
     // float Dimension::getTimeOfDay(Dimension*, int time, float partial)
     inline constexpr Def DimensionGetTimeOfDay{"Dimension::getTimeOfDay",
         "48 63 C2 48 69 C8 F1 19 76 05 48 89 CA 48 C1 EA 3F 48 C1 F9 29 01 D1 69 C9 C0 5D 00 00 29 C8 F3 0F 2A C0 F3 0F 58 C2 F3 0F 5E 05"};
+    // RainState LevelRendererCamera::doRainUpdate(this): once per client tick; how much rain and snow is drawn, splashes, rain sound
+    inline constexpr Def RainUpdate{"LevelRendererCamera::doRainUpdate",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 68 0B 00 00 48 8D AC 24 80 00 00 00 44 0F 29 9D D0 0A 00 00 44 0F 29 95 C0 0A 00 00 44 0F 29 8D B0 0A 00 00"};
+    // float Biome::getTemperature(this, const BlockSource&, const BlockPos&): up to 0.15 = snow instead of rain
+    inline constexpr Def BiomeTemperature{"Biome::getTemperature",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 98 00 00 00 48 8D AC 24 80 00 00 00 44 0F 29 5D 00 44 0F 29 55 F0 44 0F 29 4D E0 44 0F 29 45 D0 0F 29 7D C0"};
+    // BlockPos* LevelChunk::getTopRainBlockPos(this, BlockPos* out, const ChunkBlockPos&): where rain ends in a column
+    inline constexpr Def TopRain{"LevelChunk::getTopRainBlockPos",
+        "41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 28 48 89 D6 48 89 CF 41 0F B6 10 41 0F B6 48 01 41 89 CF 41 C1 E7 04 49 09 D7 42 0F B7 84 7F 88 12 00 00"};
+    // BlockPos* WeatherHelpers::getTopSnowBlockPos(BlockPos* out, BlockSource&, const BlockPos&): where snow ends, never below the biome's snow line
+    inline constexpr Def TopSnow{"WeatherHelpers::getTopSnowBlockPos",
+        "41 57 41 56 41 54 56 57 55 53 48 83 EC 30 4D 89 C6 48 89 D7 48 89 CE 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 28 48 89 D1 4C 89 C2 E8 ? ? ? ?"};
+    // bool BlockSource::canSeeSky(this, const BlockPos&)
+    inline constexpr Def CanSeeSky{"BlockSource::canSeeSky",
+        "56 57 48 83 EC 38 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 30 44 8B 42 04 44 0F BF 49 38 B0 01 45 39 C8 7D 6C 0F BF 41 3A 41 39 C0 7D 04 31 C0"};
+    // void ParticleEmitterActual::emitParticleManually(this, const Vec3& at, const Vec3& speed, float)
+    inline constexpr Def EmitParticle{"ParticleEmitterActual::emitParticleManually",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 88 00 00 00 48 8D AC 24 80 00 00 00 0F 29 75 F0 48 C7 45 E8 FE FF FF FF F6 81 C4 00 00 00 10 0F 85 0E 01 00 00"};
     // void Dimension::tick(Dimension*); Weather* at +0x1E8
     inline constexpr Def DimensionTick{"Dimension::tick",
         "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC F8 01 00 00 48 8D AC 24 80 00 00 00 0F 29 BD 60 01 00 00 0F 29 B5 50 01 00 00 48 C7 85 48 01 00 00 FE FF FF FF 48 89 CE 48 8B 81 B8 03 00 00 48 3B 81 C0 03 00 00 74 07"};
@@ -102,6 +120,17 @@ namespace Sigs
         "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 68 02 00 00 48 8D AC 24 80 00 00 00 44 0F 29 A5 D0 01 00 00 44 0F 29 9D C0 01 00 00 44 0F 29 95 B0 01 00 00 44 0F 29 8D A0 01 00 00 44 0F 29 85 90 01 00 00 0F 29 BD 80 01 00 00 0F 29 B5 70 01 00 00 48 C7 85 68 01 00 00 FE FF FF FF 44 88 8D FF 00 00 00 4C 89 C6 48 89 95 10 01 00 00 48 89 8D 08 01 00 00"};
     // The call in renderFirstPerson that pushes the world matrix for the off hand's item (MatrixStack::push)
     inline constexpr Def OffhandPush{"off hand's MatrixStack::push", "E8 ? ? ? ? 48 8B 47 60 48 8B 4F 58 48 01 C8 48 FF C8 48 8B 4F 48 48 8B 57 50 48 FF CA 48 21 C2 48 8B 04 D1 48 89 75 00 48 89 45 08 4C 8B 53 28 49 8B 4A 18 49 8B 92 88 00 00 00"};
+    // DataDrivenModel::renderAttachableNoChecks(this, ItemStack const&, AttachableSlotIndex const&, RenderParams&, Actor&): shield, trident,
+    // crossbow... in a hand (slot 5 main, 6 off), armor (0..4); RenderParams +0 = the BaseActorRenderContext
+    inline constexpr Def RenderAttachable{"DataDrivenModel::renderAttachableNoChecks",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 58 01 00 00 48 8D AC 24 80 00 00 00 44 0F 29 95 C0 00 00 00 44 0F 29 8D B0 00 00 00 44 0F 29 85 A0 00 00 00 0F 29 BD 90 00 00 00 0F 29 B5 80 00 00 00 48 C7 45 78 FE FF FF FF 4C 89 CB 4C 89 45 30 48 89 D7 4C 8D 7D 40 4C 89 FA"};
+    // int ContainerManagerController::_appendAutoPlaceOutputs(this, ItemTransferRequest&, ItemStackBase const&, int amount,
+    // std::vector<AutoPlaceItem> const& groups, int): where a shift-clicked item goes
+    inline constexpr Def AppendAutoPlace{"ContainerManagerController::_appendAutoPlaceOutputs",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 38 01 00 00 48 8D AC 24 80 00 00 00 0F 29 B5 A0 00 00 00 48 C7 85 98 00 00 00 FE FF FF FF 44 89 4D 54 45 85 C9 0F 8E ? ? ? ? 4C 89 C3 49 89 D7"};
+    // query.item_is_charged of the resource packs (returns a MolangScriptArg*; rdx = RenderParams with the actor at +0x38, r8 = arguments)
+    inline constexpr Def ItemIsCharged{"query.item_is_charged",
+        "56 57 48 83 EC 28 48 8B 4A 38 48 8D 05 ? ? ? ? 48 85 C9 0F 84 ? ? 00 00 4D 8B 08 4D 3B 48 08 74 4A 45 0F B6 41 08 48 8D 05 ? ? ? ? 45 85 C0 0F 84 ? ? 00 00 41 83 F8 01 0F 85 ? ? 00 00 F3 41 0F 10 01 48 8D 82 90 01 00 00 C7 82 90 01 00 00 00 00 00 00 48 C7 82 98 01 00 00 00 00 00 00 F3 0F 11 82 98 01 00 00 EB 76 48 89 C7 48 8B 01 48 8B 80 68 02 00 00 FF 15 ? ? ? ? 48 8B 70 78 48 85 F6 74 7B 80 7E 23 01"};
     // ItemInHandRenderer::renderItem(this, BaseActorRenderContext*, Actor*, ItemStack*, 4 bools on the stack): one
     // item model for an actor (held items, dropped items, item frames...); the caller has set up the world matrix.
     inline constexpr Def ItemInHandRenderItem{"ItemInHandRenderer::renderItem",
@@ -159,6 +188,25 @@ namespace Sigs
     // short ItemStackBase::getDamageValue(this)
     inline constexpr Def ItemDamageValue{"ItemStackBase::getDamageValue",
         "56 57 48 83 EC 38 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 30 48 8B 41 08 48 85 C0 74 5C 48 83 38 00 74 56 48 8B 71 10 48 85 F6"};
+    // NameTagRenderObjectCollection* LevelRendererPlayer::extractNameTags(this, out, ScreenContext&)
+    inline constexpr Def ExtractNameTags{"LevelRendererPlayer::extractNameTags",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 58 02 00 00 48 8D AC 24 80 00 00 00 0F 29 BD C0 01 00 00 0F 29 B5 B0 01 00 00 48 C7 85 A8 01 00 00 FE FF FF FF 48 89 CE 4C 89 85 A0 01 00 00 49 8B 88 00 01 00 00 48 8B 41 08"};
+    // vector<NameTagRenderObject>* ActorRenderDispatcher::extractRenderTextObjects(this, out, Font&, Tessellator&, Actor&, const string&, Vec3 camera, float, Color)
+    inline constexpr Def ExtractActorText{"ActorRenderDispatcher::extractRenderTextObjects",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 38 02 00 00 48 8D AC 24 80 00 00 00 44 0F 29 95 A0 01 00 00 44 0F 29 8D 90 01 00 00 44 0F 29 85 80 01 00 00 0F 29 BD 70 01 00 00 0F 29 B5 60 01 00 00 48 C7 85 58 01 00 00 FE FF FF FF"};
+    // static NameTagRenderObject* BaseActorRenderer::_extractRenderTextObject(out, Tessellator&, const string&, const vector<int>& half widths, const Vec3&, const Color&,
+    // const MaterialPtr*, const MaterialPtr*, const Color&, float scale, const optional<Quaternion>&, float line gap)
+    inline constexpr Def ExtractText{"BaseActorRenderer::_extractRenderTextObject",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 38 03 00 00 48 8D AC 24 80 00 00 00 44 0F 29 9D A0 02 00 00 44 0F 29 95 90 02 00 00 44 0F 29 8D 80 02 00 00 44 0F 29 85 70 02 00 00 0F 29 BD 60 02 00 00 0F 29 B5 50 02 00 00"};
+    // Draws one name tag: (ScreenContext&, ViewRenderObject& (camera position first), NameTagRenderObject&, Font&, ...); called by
+    // LevelRendererPlayer::callRenderNameTags for each
+    inline constexpr Def DrawNameTag{"name tag drawing",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 58 03 00 00 48 8D AC 24 80 00 00 00 44 0F 29 BD C0 02 00 00 44 0F 29 B5 B0 02 00 00 44 0F 29 AD A0 02 00 00 44 0F 29 A5 90 02 00 00 44 0F 29 9D 80 02 00 00 44 0F 29 95 70 02 00 00"};
+    // LevelRendererPlayer::extractNameTags, its loop over the actors: mov rbx,[actor]; cmp rbx,local player; je next (kNameTagOwnPlayerJump
+    // bytes in: 74 DA); mov rax,[rbx]; mov rax,[rax+0F8h]; mov rcx,rbx; call
+    inline constexpr Def NameTagOwnPlayer{"extractNameTags skips the local player",
+        "49 8B 1C 24 48 3B 9D B8 00 00 00 74 DA 48 8B 03 48 8B 80 F8 00 00 00 48 89 D9 FF 15"};
+    inline constexpr int kNameTagOwnPlayerJump = 11;
     // HudScreenController's "#slot_selected" binding: cmp ebx,[rbp+selected slot]; sete al; ... (Hotbar Animations patches the compare)
     inline constexpr Def HotbarSelected{"hotbar selected slot", "3B 9D A4 03 00 00 0F 94 C0 80 BD A0 03 00 00 00 0F 94 C1 20 C1 88 8D F0 03 00 00"};
     inline constexpr uint8_t kHotbarSelectedCompare[6] = {0x3B, 0x9D, 0xA4, 0x03, 0x00, 0x00};

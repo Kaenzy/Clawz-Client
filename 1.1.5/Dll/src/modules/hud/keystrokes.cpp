@@ -33,8 +33,9 @@ namespace
 
         ImVec2 OnHud(ImDrawList* dl, ImVec2 pos, bool) override
         {
-            const bool down[7] = {State::keyDown['W'], State::keyDown['A'], State::keyDown['S'], State::keyDown['D'],
+            bool down[7] = {State::keyDown['W'], State::keyDown['A'], State::keyDown['S'], State::keyDown['D'],
                                   State::mouseDown[0], State::mouseDown[1], State::keyDown[VK_SPACE]};
+            if (!InWorldInput()) std::fill(std::begin(down), std::end(down), false); // typing in the chat moves nobody
             return Draw(dl, pos, down, Input::Cps(0), Input::Cps(1), m_anim);
         }
 
@@ -90,14 +91,12 @@ namespace
                 switch (style)
                 {
                 case 1: // Outline: faint fill, border takes the pressed color
-                    if (bg > 0.f) dl->AddRectFilled(p, q, WithAlpha(Theme::kHudBg, 0.45f * bg), radius);
-                    if (t > 0.f) dl->AddRectFilled(p, q, WithAlpha(press, 0.22f * t), radius);
+                    dl->AddRectFilled(p, q, Over(WithAlpha(Theme::kHudBg, 0.45f * bg), WithAlpha(press, 0.22f * t)), radius);
                     dl->AddRect(p, q, Lerp(WithAlpha(Theme::kText, 0.35f), press, t), radius, 0, 1.5f);
                     text = Lerp(Theme::kText, press, t * 0.6f);
                     break;
                 case 2: // Minimal: no box, the label lights up with a bar under it
-                    if (bg > 0.f) dl->AddRectFilled(p, q, WithAlpha(Theme::kHudBg, 0.25f * bg), radius);
-                    if (t > 0.f) dl->AddRectFilled(p, q, WithAlpha(press, 0.12f * t), radius);
+                    dl->AddRectFilled(p, q, Over(WithAlpha(Theme::kHudBg, 0.25f * bg), WithAlpha(press, 0.12f * t)), radius);
                     text = Lerp(WithAlpha(Theme::kText, 0.55f), Lerp(Theme::kText, press, 0.5f), t);
                     if (t > 0.01f)
                     {
@@ -106,8 +105,7 @@ namespace
                     }
                     break;
                 default: // Filled
-                    if (bg > 0.f) dl->AddRectFilled(p, q, WithAlpha(Theme::kHudBg, bg), radius);
-                    if (t > 0.f) dl->AddRectFilled(p, q, WithAlpha(press, 0.85f * t), radius);
+                    dl->AddRectFilled(p, q, Over(WithAlpha(Theme::kHudBg, bg), WithAlpha(press, 0.85f * t)), radius);
                     dl->AddRect(p, q, WithAlpha(Theme::kHudBorder, std::max(bg, 0.4f)), radius);
                     text = Lerp(Theme::kText, IM_COL32(255, 255, 255, 255), t);
                     break;

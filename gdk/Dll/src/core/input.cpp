@@ -6,6 +6,7 @@
 #include "menu.h"
 #include "state.h"
 #include "platform.h"
+#include "gameinput.h"
 #include "clicks.h"
 #include "modules.h"
 #include "imgui.h"
@@ -306,6 +307,7 @@ namespace Menu
                 return open;
             }
             if (raw.header.dwType != RIM_TYPEKEYBOARD) return false;
+            if (GET_RAWINPUT_CODE_WPARAM(wp) == RIM_INPUTSINK) return false; // typed in another window
             LogOnce(s_logRawKey, "raw keyboard");
 
             // Bedrock reads the keyboard through raw input; regular WM_KEYDOWN never arrives.
@@ -407,6 +409,8 @@ namespace Menu
         // stays down for ImGui and nothing can be dragged or clicked any more.
         static ImVec2 lastSize{};
         static bool wasFocused = true;
+        if (wasFocused && !focused) State::ReleaseKeys();
+        GameInputHooks::OnFocus(focused);
         if ((wasFocused && !focused) || lastSize.x != width || lastSize.y != height)
         {
             if (lastSize.x > 0.f && (lastSize.x != width || lastSize.y != height))

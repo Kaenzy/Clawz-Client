@@ -60,6 +60,7 @@ namespace
         uint64_t lastTs; // newest reading handed to the game, and its wheel value
         int64_t lastWheel;
         uint32_t buttons; // as the game last saw them
+        uint32_t ignored; // pressed in another window or a screen (chat, inventory): don't count until released
     };
     template <class T, size_t N> constexpr int Count(T (&)[N]) { return static_cast<int>(N); }
 
@@ -70,6 +71,9 @@ namespace
     bool s_menu = false;
     uint64_t s_menuStart = 0;
     bool s_hooked = false;
+    bool s_focused = true;     // the game's window is in front ..
+    uint64_t s_focusSince = 0; // .. since then: the game may read older readings only now
+    int s_elsewhere = 0;       // presses in other windows, not counted (debug)
 
     void** Vt(void* object) { return *static_cast<void***>(object); }
 
@@ -140,9 +144,17 @@ namespace
 
     // Clicks for CPS Counter, Keystrokes and the crosshair: the game never gets raw mouse messages in 1.26. One mouse can
     // show up as several devices: a button counts as down while any of them has it down.
-    void TrackButtons(Device& d, uint32_t buttons)
+    void TrackButtons(Device& d, uint64_t ts, uint32_t buttons)
     {
-        d.buttons = buttons;
+        // Only clicks at the world count, like the keys' animation: not another window's, the chat's or the inventory's.
+        const bool away = !s_focused || ts <= s_focusSince;
+        if (away || State::gameCursorVisible)
+        {
+            if (away && d.last.buttons & ~d.ignored & 3) ++s_elsewhere;
+            d.ignored = d.last.buttons;
+        }
+        else d.ignored &= d.last.buttons;
+        d.buttons = buttons & ~d.ignored;
         uint32_t all = 0;
         for (int i = 0; i < s_deviceCount; ++i) all |= s_devices[i].buttons;
         for (int b = 0; b < 2; ++b) // GameInputMouseLeftButton 1, RightButton 2
@@ -171,7 +183,7 @@ namespace
         {
             // Scroll-to-zoom: the notches go to State::zoomWheel (WHEEL_DELTA units) and the game's
             // wheel stays put, so the hotbar doesn't scroll while zooming.
-            if (State::zoomScroll && !s_menu)
+            if (State::zoomScroll && !s_menu && s_focused && ts > s_focusSince)
             {
                 const int64_t delta = out->wheelY - d.lastWheel;
                 if (delta)
@@ -187,7 +199,7 @@ namespace
             }
             d.lastTs = ts;
             d.lastWheel = out->wheelY;
-            TrackButtons(d, out->buttons); // none while the menu is open
+            TrackButtons(d, ts, out->buttons); // none while the menu is open
         }
         return ok;
     }
@@ -204,6 +216,17 @@ namespace
     {
         const uint32_t n = oGetKeyState(self, count, states);
         return State::open ? 0 : n;
+    }
+
+    void SetFocus(bool focused, uint64_t now) // s_mutex held
+    {
+        s_focused = focused;
+        if (focused) s_focusSince = now;
+        else // a button held right now is released somewhere else
+        {
+            for (int i = 0; i < s_deviceCount; ++i) s_devices[i].buttons = 0, s_devices[i].ignored = s_devices[i].last.buttons;
+            for (auto& down : State::mouseDown) down = false;
+        }
     }
 
     template <class T>
@@ -230,19 +253,51 @@ namespace GameInputHooks
         reading[kGetDevice] = reinterpret_cast<void*>(+[](void*, void** out) { *out = device; });
         oGetMouseState = [](void*, MouseState* out) { *out = state; return true; };
         static Fake self{reading};
+        const auto read = [](uint32_t buttons) {
+            ++time, state.buttons = buttons;
+            for (Fake& m : mice)
+            {
+                device = &m;
+                MouseState out;
+                hkGetMouseState(&self, &out);
+            }
+        };
+        const auto focus = [](bool on) {
+            std::lock_guard lock(s_mutex);
+            SetFocus(on, time);
+        };
+        focus(true);
+        const bool cursor = State::gameCursorVisible.exchange(false);
         for (int click = 0; click < 7; ++click)
             for (uint32_t buttons : {1u, 1u, 0u, 2u, 0u})
             {
                 if (click >= 5 && buttons == 2) continue; // 7 left, 5 right
-                ++time, state.buttons = buttons;
-                for (Fake& m : mice)
-                {
-                    device = &m;
-                    MouseState out;
-                    hkGetMouseState(&self, &out);
-                }
+                read(buttons);
             }
-        Log("test: clicks %d left, %d right (7 and 5 expected), down %d %d", Input::Cps(0), Input::Cps(1), int(State::mouseDown[0]), int(State::mouseDown[1]));
+        // Another window in front: nothing of this counts, nor does what is still held when the game is back.
+        read(1); // the 8th left click, held while switching
+        focus(false);
+        const bool released = !State::mouseDown[0];
+        for (uint32_t buttons : {1u, 0u, 1u, 0u, 2u, 0u, 1u}) read(buttons);
+        const bool quiet = !State::mouseDown[0] && !State::mouseDown[1];
+        focus(true);
+        read(1), read(0);
+        const int left = Input::Cps(0), right = Input::Cps(1);
+        read(2); // counts again
+        const bool again = State::mouseDown[1] && Input::Cps(1) == right + 1;
+        read(0);
+        // The chat or the inventory: the same.
+        State::gameCursorVisible = true;
+        for (uint32_t buttons : {1u, 0u, 2u, 0u, 1u}) read(buttons);
+        const bool screen = !State::mouseDown[0] && Input::Cps(0) == left && Input::Cps(1) == right + 1;
+        State::gameCursorVisible = false;
+        read(1);
+        const bool held = !State::mouseDown[0] && Input::Cps(0) == left;
+        read(0);
+        State::gameCursorVisible = cursor;
+        Log("test: chat: quiet %d, held click ignored %d", int(screen), int(held));
+        Log("test: other window: %d left, %d right (8 and 5 expected), released %d, quiet %d, counts again %d", left, right, int(released), int(quiet), int(again));
+        Log("test: clicks %d left, %d right (8 and 6 expected), down %d %d", Input::Cps(0), Input::Cps(1), int(State::mouseDown[0]), int(State::mouseDown[1]));
     }
 #endif
     bool TryInstall()
@@ -276,6 +331,19 @@ namespace GameInputHooks
         else static_cast<IUnknown*>(gameInput)->Release();
         s_hooked = ok;
         return ok;
+    }
+
+    void OnFocus(bool focused)
+    {
+        std::lock_guard lock(s_mutex);
+        if (focused == s_focused) return;
+        SetFocus(focused, s_hooked ? Now() : 0);
+        if (focused && s_hooked)
+            for (int i = 0; i < s_deviceCount; ++i)
+                if (MouseState real; CurrentState(s_devices[i].device, real)) s_devices[i].ignored = real.buttons;
+#ifdef CLAWZ_DEV
+        Log("gameinput: window %s, clicks counted %u left %u right, in other windows %d", focused ? "in front" : "left", Input::Clicks(0), Input::Clicks(1), s_elsewhere);
+#endif
     }
 
     void OnMenu(bool open)

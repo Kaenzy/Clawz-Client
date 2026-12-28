@@ -27,10 +27,14 @@ namespace Off
     constexpr int kItemMaxDamage = 0x23;      // Item::getMaxDamage
     constexpr int kGetRuntimeActorList = 0x145, kGetHitResult = 0x14F; // Level
     constexpr int kBlockOutline = 8;          // BlockType::getOutline
-    constexpr int kUiDrawText = 6, kUiDrawImage = 8, kUiDrawNineslice = 9, kUiScissor = 21; // MinecraftUIRenderContext
+    constexpr int kUiDrawText = 5, kUiDrawImage = 8, kUiDrawNineslice = 9, kUiScissor = 21; // MinecraftUIRenderContext; text: 5 takes a string view (all UI controls), 6 a std::string
 
     // ClientInstance and what hangs off it
     constexpr uintptr_t kMinecraftGame = 0x1D0, kMinecraft = 0x1E0, kPacketSender = 0x200, kGuiData = 0x678;
+    constexpr uintptr_t kRenderer = 0x13C019D0, kRendererDepth = 0x48, kRendererDsvHeap = 0x10; // bgfx RendererContextD3D12*; the swap chain's depth image, the depth views (postReset)
+    constexpr uintptr_t kRendererFrames = 0xC97698, kRendererTextures = 0xBDE178; // frame buffers (0x68 each: count +0x33, texture handles +0x34 every 6), textures (0xB8 each: resource, state, desc)
+    constexpr uintptr_t kRendererSwap = 0x2D8, kRendererWaitable = 0x2D0, kRendererSwapFlags = 0x19FBC, kRendererResolution = 0x19F78; // its swap chain, frame latency handle, flags for ResizeBuffers1, the size it compares each frame's with (updateResolution)
+    constexpr uintptr_t kRenderer11 = 0x13BC4838, kRenderer11Swap = 0x228, kRenderer11Resolution = 0xD3E0, kRenderer11SwapFlags = 0xCB6CA88; // RendererContextD3D11*, the same in it; the flags are a constant in submit's ResizeBuffers call (its address)
     constexpr uintptr_t kGameRenderer = 0x1680;                // MinecraftGame
     constexpr uintptr_t kViewMatrix = 0x3C0, kProjMatrix = 0x440; // GameRenderer: last world view / projection
     constexpr uintptr_t kTimer = 0xF8, kTimerAlpha = 0x8;      // Minecraft -> Timer -> partial tick
@@ -47,6 +51,14 @@ namespace Off
 
     // LevelRenderer -> LevelRendererPlayer
     constexpr uintptr_t kLevelRendererPlayer = 0x488;
+    constexpr uintptr_t kRendererRegion = 0x980; // LevelRendererPlayer -> BlockSource*
+    constexpr uintptr_t kRendererLevel = 0x978; // LevelRendererPlayer -> Level*
+    constexpr uintptr_t kRendererWeather = 0x958; // LevelRendererPlayer -> weather renderer
+    constexpr uintptr_t kWeatherMapDirty = 0x2DC; // its byte: 1 = build the map of the rain / snow heights around the camera again
+    constexpr uintptr_t kLevelParticles = 0x510; // Level -> object with the ParticleSystemInterfaceProxy* at +8
+    constexpr uintptr_t kParticleInstance = 0x20; // its vtable: instance(ParticleType, const Vec3& at, const Vec3& speed, int data, const CompoundTag*)
+    constexpr uintptr_t kEmitterInterval = 0xD8; // ParticleEmitterActual: int, its particles move every n-th frame (1), drawn in between by interpolation
+    namespace ParticleType { constexpr int kCherryLeaves = 0x57, kPaleOakLeaves = 0x5F, kOrangeLeaves = 0x66, kRedLeaves = 0x67, kYellowLeaves = 0x68; }
     constexpr uintptr_t kRenderOrigin = 0x660, kFovX = 0xF58, kFovY = 0xF6C, kOutlineMaterial = 0x10F0;
     constexpr uintptr_t kFogRenderDistance = 0x414, kFogColor = 0x42C, kFogStart = 0x43C, kFogEnd = 0x440;
 
@@ -55,6 +67,7 @@ namespace Off
     // Player list entry and SerializedSkinImpl
     constexpr uintptr_t kEntrySkin = 0xA0;
     constexpr uintptr_t kSkinPatch = 0x40, kSkinGeometryName = 0x60, kSkinWidth = 0x84, kSkinHeight = 0x88, kSkinData = 0xA0;
+    constexpr uintptr_t kSkinAnimated = 0xE0; // std::vector<AnimatedImageData>: a Character Creator skin's face
     constexpr uintptr_t kSkinGeometry = 0xF8, kSkinGeometryMutable = 0x128;
 
     // ClientNetworkSystem, Social::GameConnectionInfo

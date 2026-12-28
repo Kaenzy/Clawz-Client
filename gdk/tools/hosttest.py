@@ -3,14 +3,21 @@
   python gdk/tools/hosttest.py <version> blur [shots dir]      the motion blur world pass: UI pixels, all styles, frame shapes, resize, unload
   python gdk/tools/hosttest.py <version> modules               every module's page and switch, and the saved config
   python gdk/tools/hosttest.py <version> resolution            the resolution changes while the menu is open: picture, cursor, dragging, new swap chain
+  python gdk/tools/hosttest.py <version> unlock                Unlock FPS replaces the swap chain: picture, resizes, the game's next chain, unload
+  python gdk/tools/hosttest.py <version> d3d11 <any of these except blur>   the same in a D3D11 game whose Windows has a broken d3d12.dll
+  python gdk/tools/hosttest.py <version> d3d11 picture         there: our drawing leaves the game's picture alone, motion blur, unload
+  python gdk/tools/hosttest.py <version> d3d11 world           there: motion blur between world and HUD, in a frame like the game's
   python gdk/tools/hosttest.py <version> exit                  closing the game while the client is loaded
   python gdk/tools/hosttest.py <version> shots <dir> <name=cmd;cmd;...> ...   clawz.page commands, then a screenshot per name"""
-import glob, os, re, subprocess, sys, tempfile, time
+import atexit, glob, os, re, shutil, subprocess, sys, tempfile, time
 import numpy as np
 from PIL import Image
 
 GDK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VERSION = sys.argv.pop(1)  # game version = folder
+D3D11 = sys.argv[1:2] == ["d3d11"]
+if D3D11:
+    del sys.argv[1]
 BIN = os.path.join(os.path.dirname(GDK), VERSION, "bin")
 
 
@@ -21,7 +28,12 @@ class Host:
         os.makedirs(self.dir)
         env = dict(os.environ, LOCALAPPDATA=self.tmp.name)
         exe = os.path.join(GDK, "bin", "clawz-hosttest.exe")
+        if D3D11:
+            exe = shutil.copy(os.path.join(GDK, "bin", "clawz-hosttest11.exe"), self.tmp.name)
+            with open(os.path.join(os.environ["SystemRoot"], "System32", "d3d12.dll"), "rb") as good, open(os.path.join(self.tmp.name, "d3d12.dll"), "wb") as broken:
+                broken.write(good.read(50000))
         self.p = subprocess.Popen([exe, glob.glob(os.path.join(BIN, "Clawz*-host.dll"))[0], VERSION] + (["debug"] if debug else []), env=env)
+        atexit.register(lambda: self.p.poll() is None and self.p.kill())  # a test that stops with an error leaves no host behind
         end = time.time() + 20
         while "hooks installed" not in self.log() and time.time() < end and self.p.poll() is None:
             time.sleep(0.1)
@@ -48,13 +60,33 @@ class Host:
     def page(self, cmd, wait=0.1): self.put("clawz.page", cmd, wait)
     def mode(self, mode, yaw=90, forward=0, wait=0.6): self.put("host.cmd", f"{mode} {yaw} {forward}", wait)
 
+    def switch(self, mode):
+        """To a mode that draws the world into another depth image: the client needs some seconds to find it (it says so)."""
+        found = lambda: len(re.findall(r"depth12: depth image .*(?:before a clear|as it is)", self.log()))
+        before, start = found(), time.time()
+        self.mode(mode, 90, 0)
+        while found() == before and time.time() < start + 20:
+            time.sleep(0.1)
+        print(f"{mode}: depth {'found after %.1f s' % (time.time() - start) if found() > before else 'NOT FOUND'}")
+        time.sleep(1.0)
+
+    def frames(self, count, most=60):
+        """Waits until that many frames were drawn: with other programs running they take far longer than usual."""
+        start = last = time.time()
+        while count > 0 and time.time() < start + most:
+            self.page("fps", 0.5)
+            fps, now = re.findall(r"fps: ([\d.]+)", self.log()), time.time()
+            count, last = count - (float(fps[-1]) * (now - last) if fps else 0), now
+        print(f"waited {time.time() - start:.1f} s for frames{'' if count <= 0 else ': NOT ENOUGH'}")
+
     def shot(self, save=None):
         bmp = os.path.join(self.dir, "clawz-shot.bmp")
         if os.path.exists(bmp):
             os.remove(bmp)
+        saved = self.log().count("screenshot saved")
         self.put("clawz.shot", "", 0.15)
-        for _ in range(40):
-            if os.path.exists(bmp) and "screenshot saved" in self.log():
+        for _ in range(80):  # the log line comes after the file is closed
+            if self.log().count("screenshot saved") > saved:
                 break
             time.sleep(0.1)
         im = Image.open(bmp).convert("RGB")
@@ -69,6 +101,7 @@ class Host:
         try:
             code = self.p.wait(10)
         except subprocess.TimeoutExpired:
+            print("hung after:", *self.log().splitlines()[-6:], self.text("host.log")[-300:], sep="\n")
             self.p.kill()  # our own process
             code = "hung"
         return code
@@ -92,10 +125,22 @@ def ui_errors(a):
     return int(opaque.sum()), int(leak.sum()), int(thin.sum())
 
 
-def detail(a):
+def detail(a, left=.3):
     """Steepness of the ground's edges, 0..58 (its checkerboard is 58 levels apart): sharp > 40, blurred < 35."""
     h, w, _ = a.shape
-    return float(np.percentile(np.abs(np.diff(a[int(h * .6):int(h * .92), int(w * .3):int(w * .97), 1], axis=1)), 99.8))
+    return float(np.percentile(np.abs(np.diff(a[int(h * .6):int(h * .92), int(w * left):int(w * .97), 1], axis=1)), 99.8))
+
+
+def player(a):
+    """The same for the striped player in the middle (modes f5 and mob): sharp > 150."""
+    h, w, _ = a.shape
+    return float(np.percentile(np.abs(np.diff(a[int(h * .53):int(h * .64), int(w * .48):int(w * .52), 1], axis=1)), 95))
+
+
+def hand(a):
+    """And for the hand (mode mobmsaa)."""
+    h, w, _ = a.shape
+    return float(np.percentile(np.abs(np.diff(a[int(h * .64):int(h * .73), int(w * .36):int(w * .44), 1], axis=1)), 95))
 
 
 def blur(part, out):
@@ -106,18 +151,29 @@ def blur(part, out):
         host.page(f"set:{m}/Enabled=0", 0)
     host.page("close", 0), host.page("set:Motion Blur/Amount=100", 0)
 
-    def check(name, low=0.0, high=200.0, ui=True):
+    def check(name, low=0.0, high=200.0, ui=True, sharp=None, held=False):
         nonlocal bad
         time.sleep(0.4)
         a = host.shot(os.path.join(out, name + ".png") if out else None)
-        e, d = ui_errors(a), detail(a)
+        e, d = ui_errors(a), detail(a, .3 if sharp is None else .6)  # the ground beside the player
         ok = (e == (0, 0, 0) or not ui) and low <= d <= high
+        who = ""
+        if sharp is not None:
+            p = player(a)
+            ok, who = ok and (p > 150) == sharp, f", player {p:.0f} ({'sharp' if sharp else 'blurred'} expected)"
+        if held:
+            p = hand(a)
+            ok, who = ok and p > 150, who + f", hand {p:.0f}"
         bad += not ok
-        print(f"{'ok ' if ok else 'BAD'} {name:18} " + (f"ui wrong {e[0]}, leaked {e[1]}, panel {e[2]}, " if ui else "") + f"detail {d:.2f}", flush=True)
+        print(f"{'ok ' if ok else 'BAD'} {name:18} " + (f"ui wrong {e[0]}, leaked {e[1]}, panel {e[2]}, " if ui else "") + f"detail {d:.2f}" + who, flush=True)
         return d
 
     check("off-" + part, 40)
+    start = time.time()
     host.page("set:Motion Blur/Enabled=1")
+    while "depth12: world pass before" not in host.log() and time.time() < start + 10:  # without blur until its place is found
+        time.sleep(0.05)
+    print(f"blur's place: {'found after %.1f s' % (time.time() - start) if 'depth12: world pass before' in host.log() else 'NOT FOUND'}")
     if part == "styles":
         for i, s in enumerate(("camera", "hybrid", "cinematic", "classic", "natural")):
             host.page(f"set:Motion Blur/Style={i}"), check(s + "-turning", 2, 35)
@@ -127,17 +183,43 @@ def blur(part, out):
         host.page("set:Motion Blur/Style=4")
         host.mode("ui", 0, 12), check("natural-moving", 2, 56)
         host.mode("ui", 0, 0), check("natural-still", 40)
+        # third person: the player stays sharp in the blurred world; first person: walking leaves a mob sharp, turning blurs it
+        host.mode("f5", 0, 0), check("f5-still", 40, sharp=True)
+        host.mode("f5", 90, 0), check("f5-turning", 2, 35, sharp=True)
+        host.mode("f5", 0, 12), check("f5-moving", 2, 56, sharp=True)
+        host.mode("mob", 0, 12), check("mob-moving", 2, 56, sharp=True)
+        host.mode("mob", 90, 0), check("mob-turning", 2, 35, sharp=False)
+        # the same with anti-aliasing, where the game makes no copy of its depth
+        host.switch("f5msaa"), check("f5-turning-aa", 2, 35, sharp=True)
+        host.mode("f5msaa", 0, 12), check("f5-moving-aa", 2, 56, sharp=True)
+        # no longer third person: the pass has to find another place first, about a second without blur
+        host.mode("mobmsaa", 0, 12, 2.5), check("mob-moving-aa", 2, 56, sharp=True, held=True)
+        host.mode("mobmsaa", 90, 0), check("mob-turning-aa", 2, 35, sharp=False, held=True)
+        # the world in an image and with a depth of its own (seen on 1.26.71)
+        host.switch("f5own"), check("f5-turning-own", 2, 35, sharp=True)
+        host.mode("f5own", 0, 12), check("f5-moving-own", 2, 56, sharp=True)
+        host.mode("mobown", 0, 12), check("mob-moving-own", 2, 56, sharp=True, held=True)
+        host.mode("mobown", 90, 0), check("mob-turning-own", 2, 35, sharp=False, held=True)
+        for i, s in enumerate(("camera", "hybrid", "cinematic")):  # the hand stays sharp in every style
+            host.page(f"set:Motion Blur/Style={i}"), check(s + "-hand", 2, 35, sharp=False, held=True)
+        host.page("set:Motion Blur/Style=4", 0.5)
+        # looking down: fewer draws in the world than into the other depth image; the hand must not start to blur
+        host.mode("mobownfew", 90, 0, 1.5), check("mob-turning-down", 2, 35, sharp=False, held=True)
+        host.mode("f5ownfew", 90, 0, 1.5), check("f5-turning-down", 2, 35, sharp=True)
+        # the game moved this depth image before: the hand is only sharp once it has stayed where it is for 300 frames
+        host.mode("ui", 90, 0, 3), host.switch("mobownfew"), host.frames(400), check("found-looking-down", 2, 35, sharp=False, held=True)
     else:
         host.mode("noui"), check("noui", 2, 35, ui=False)
         host.mode("merged", wait=2), check("merged", 2, 35)
         host.mode("target", wait=2), check("ui-on-target", 2, 35)  # the UI has a target of its own, put on the back buffer afterwards
         host.mode("repaint", wait=2), check("repaint", 2, 35)  # the real game: the UI's list paints the world again before the UI
         host.mode("layers", wait=3), check("layers", 2, 35)  # 1.26.51: world and UI in several lists on one target
+        host.mode("fade", wait=3), host.mode("crosshair", wait=5), check("crosshair-in-front", 2, 35)  # a menu fades out while it is looked up; first person, looked up anew (no depth clear as in "layers"): the place must not be behind it
         host.mode("layers2", wait=3), check("layers-no-clear", 2, 35)
         host.mode("msaa", wait=6), check("anti-aliasing", 2, 35)
         host.mode("resize", wait=1), check("resized", 2, 35)
         host.mode("resize", wait=1), check("resized-back", 2, 35)
-        host.mode("direct", wait=6), check("direct", 2, 45, ui=False)  # no image of the world: the finished frame is blurred
+        host.mode("direct", wait=9), check("direct", 2, 45, ui=False)  # no image of the world: the finished frame is blurred
         host.mode("resize", wait=1), check("found-again", 2, 35)
         host.page("set:Motion Blur/Keep HUD sharp=0"), host.page("set:Motion Blur/Style=3")
         soft = ui_errors(host.shot())
@@ -156,6 +238,22 @@ def modules():
     """Every module's page and switch, twice, with the client's own HUD drawn; then the saved config: one line per setting."""
     host = Host()
     names = re.findall(r"module (.+?): ready", host.log())
+    def fps():
+        host.page("fps", 0.1)
+        return float(re.findall(r"fps: ([\d.]+)", host.log())[-1])
+    time.sleep(1.5)  # counted over half a second
+    free = fps()
+    host.page("set:Pause FPS Limit/Max FPS=15", 0), host.page("pausetest:1", 1.8)  # the host itself runs at about 35
+    paused = fps()
+    host.page("set:Pause FPS Limit/After=5", 0), host.page("pausetest:2", 2.0)  # the player is at it: full speed for 5 s
+    there = fps()
+    time.sleep(5.0)
+    left = fps()
+    host.page("set:Pause FPS Limit/Enabled=0", 1.8)
+    off = fps()
+    host.page("set:Pause FPS Limit/Enabled=1", 0), host.page("pausetest:0", 0)
+    limited = max(paused, left) < 16 and min(free, off, there) > 22
+    print(f"pause limit: {free:.0f} fps, paused in another window {paused:.0f}, at the pause screen {there:.0f}, 5 s without input {left:.0f}, module off {off:.0f}: {'ok' if limited else 'BAD'}")
     host.page("hudedit")
     for n in names:
         host.page("toggle:" + n, 0.02), host.page(n, 0.05)
@@ -178,18 +276,32 @@ def modules():
             keys.add(k)
     bad = [l for l in host.log().splitlines() if "watchdog" in l or "crash" in l.lower()]
     print(f"{len(names)} modules, {len(keys)} saved settings, twice: {dup}, log: {bad}, exit {code}")
-    return bool(dup or bad or code)
+    return bool(dup or bad or code or not limited)
 
 
 def clicks():
-    """The same clicks on two mouse devices, reading by reading: each must count once."""
+    """The same clicks on two mouse devices, reading by reading: each must count once, and none made in another window, the chat or the inventory."""
     host = Host()
     host.page("clicktest", 0.5)
+    # A held key shows on the HUD in the world, not while a cursor is there (chat, screens).
+    host.mode("noui", 0)
+    for c in ("set:Watermark/Enabled=0", "set:Module List/Enabled=0", "set:Keystrokes/Enabled=1", "close"): host.page(c, 0.3)
+    def shown(command):
+        host.page(command, 0.6)
+        return host.shot()
+    idle, chat, world = shown("keyup:87"), shown("keydown:87"), shown("inworld")
+    diff = [int((abs(p - idle).max(axis=2) > 40).sum()) for p in (chat, world)]  # pixels
+    keys = diff[0] < 50 and diff[1] > 400
+    print(f"held key: chat {diff[0]}, world {diff[1]}: {'OK' if keys else 'WRONG'}")
     code = host.close()
     line = next((l for l in host.log().splitlines() if "test: clicks" in l), "no answer")
-    ok = "clicks 7 left, 5 right" in line and "down 0 0" in line and not code
+    other = next((l for l in host.log().splitlines() if "test: other window" in l), "no answer")
+    chat = "test: chat: quiet 1, held click ignored 1" in host.log()
+    print(other, "| chat and inventory quiet:", chat)
+    ok = "clicks 8 left, 6 right" in line and "down 0 0" in line and "8 left, 5 right" in other and \
+         "released 1, quiet 1, counts again 1" in other and chat and not code
     print(line, "OK" if ok else "WRONG")
-    return not ok
+    return not (ok and keys)
 
 
 def resolution():
@@ -264,6 +376,39 @@ def resolution():
     return bad
 
 
+def unlock():
+    """Unlock FPS replaces the swap chain by one that allows tearing: once, the picture stays whole, resizes and new chains go on working."""
+    host, bad = Host(debug=True), 0
+    made = lambda: re.findall(r"swap chain made again, (\d+)x(\d+) flags (\w+) -> (\w+)", host.log())
+    host.page("close", 0.3)
+    def check(name, count, w, h):
+        nonlocal bad
+        if host.p.poll() is not None:
+            print("BAD", name, "the host ended:", host.text("host.log").splitlines()[-1])
+            sys.exit(1)
+        m, a = made(), host.shot()
+        opaque, leak, thin = ui_errors(a)
+        ok = len(m) == count and all(int(f, 16) & 0x800 and int(hr, 16) == 0 for _, _, f, hr in m) and a.shape[:2] == (h, w) and not opaque and a.std() > 5
+        bad += not ok
+        print(f"{'ok ' if ok else 'BAD'} {name:22} replaced {len(m)}x, picture {a.shape[1]}x{a.shape[0]}, UI pixels wrong {opaque}", flush=True)
+    host.mode("ui", 0)
+    check("before", 0, 1920, 1009)
+    host.page("set:Unlock FPS/Enabled=1", 1.5), check("on", 1, 1920, 1009)
+    host.mode("size", 1280, 720, 0.8), check("resize", 1, 1280, 720)
+    host.mode("resize", 0, 0, 0.8), check("ResizeBuffers", 1, 1920, 1009)
+    host.mode("chain", 1600, 900, 1.2), check("the game's new chain", 2, 1600, 900)
+    host.page("set:Unlock FPS/Enabled=0", 0.8), check("off", 2, 1600, 900)
+    host.page("set:Unlock FPS/Enabled=1", 0.8), check("on again", 2, 1600, 900)
+    code = host.close()
+    hl = host.text("host.log")
+    errors = [] if " 0 d3d12 messages" in hl or (D3D11 and "FAILED" not in hl) else hl.splitlines()[-9:]
+    allowed = host.log().count("tearing allowed")
+    print("\n".join(l for l in host.log().splitlines() if "present:" in l or "watchdog" in l), *errors[:8], sep="\n")
+    bad += code != 0 or "client unloaded" not in hl or bool(errors) or not allowed
+    print(f"exit {code}; {'ALL OK' if not bad else str(bad) + ' BAD'}")
+    return bad
+
+
 def leave():
     """The game is closed with the client still in it: must be a clean exit, not a crash."""
     host = Host()
@@ -271,6 +416,94 @@ def leave():
     code = host.p.wait(20) & 0xFFFFFFFF
     print(f"closing the game with the client loaded: exit 0x{code:08X}, {'OK' if not code else 'CRASH'}")
     return bool(code)
+
+
+def picture():
+    """D3D11: the host sets its state once and never again, so anything of ours left on its context changes its picture."""
+    host, bad = Host(), 0
+    for m in ("Watermark", "Module List"):
+        host.page(f"set:{m}/Enabled=0", 0)
+    host.page("close", 0.5)
+
+    def check(name, low, high):
+        nonlocal bad
+        time.sleep(0.4)
+        a = host.shot()
+        e, d = ui_errors(a), detail(a)
+        ok = low <= d <= high and (e == (0, 0, 0) or high < 40)
+        bad += not ok
+        print(f"{'ok ' if ok else 'BAD'} {name:22} ui {e} detail {d:.2f}", flush=True)
+        return a
+    host.mode("ui", 0, 0)
+    first = check("before", 40, 200)
+    host.page("tab:3", 0.5), host.page("China Hat", 0.5)  # menu, frosted glass, the player model
+    menu = host.shot()
+    host.page("close", 1.0)
+    again = check("menu closed again", 40, 200)
+    # The host's own picture flickers in up to 14 pixels where its checkerboard gets infinitely fine, without us too.
+    off = int(np.abs(first - again).max(-1).astype(bool).sum())
+    same = off <= 40
+    shown = float(np.abs(menu - first).max(-1).astype(bool).mean())
+    print(f"pixels that differ from before: {off}; the menu changed {shown:.0%} of it")
+    bad += not same or shown < 0.2
+    host.mode("ui", 90, 0)
+    host.page("set:Motion Blur/Amount=100", 0), host.page("set:Motion Blur/Enabled=1", 4)  # 60 frames without a place, then the finished frame is blurred
+    for i, s in enumerate(("camera", "hybrid", "cinematic", "classic", "natural")):
+        host.page(f"set:Motion Blur/Style={i}"), check("blur " + s, 0, 39)
+    host.page("set:Motion Blur/Enabled=0", 0.5), host.mode("ui", 0, 0)
+    check("blur off again", 40, 200)
+    host.mode("resize", 0, 0, 1), check("resized", 40, 200)
+    host.mode("resize", 0, 0, 1), check("resized back", 40, 200)
+    code, log, hl = host.close(), host.log(), host.text("host.log")
+    print("\n".join(l for l in log.splitlines() if "renderer:" in l or "watchdog" in l), "\n" + hl[-300:])
+    bad += code != 0 or "client unloaded" not in hl or "no d3d12.dll" not in log or "FAILED" in hl
+    print(f"exit {code}; {'ALL OK' if not bad else str(bad) + ' BAD'}")
+    return bad
+
+
+def world():
+    """D3D11, the frame as the game draws it: Motion Blur with Keep HUD sharp leaves HUD and hand alone."""
+    host, bad = Host(debug=True), 0
+    for m in ("Watermark", "Module List"):
+        host.page(f"set:{m}/Enabled=0", 0)
+    host.page("close", 0), host.page("set:Motion Blur/Amount=100", 0)
+
+    def check(name, low, high, held=None, ui=True):
+        nonlocal bad
+        time.sleep(0.4)
+        for _ in range(4):  # flat = black, or the camera is right behind a pillar: that passes
+            a = host.shot()
+            e, d, p = ui_errors(a), detail(a, .6), hand(a)  # the ground beside the hand
+            if d >= low:
+                break
+            time.sleep(0.7)
+        ok = (e == (0, 0, 0) or not ui) and low <= d <= high and (held is None or (p > 150) == held)
+        bad += not ok
+        print(f"{'ok ' if ok else 'BAD'} {name:22} ui {e} detail {d:.2f} hand {p:.0f}", flush=True)
+    host.mode("game"), check("off", 40, 200, True)
+    host.page("set:Motion Blur/Enabled=1", 0.5)
+    for i, s in enumerate(("camera", "hybrid", "cinematic", "classic", "natural")):
+        host.page(f"set:Motion Blur/Style={i}")
+        host.mode("game"), check(s, 1, 39, True)
+        host.mode("merged", wait=1), check(s + " merged", 1, 39, True)
+        host.mode("cross", wait=1), check(s + " crosshair", 1, 39, True)
+    host.mode("game", 0, 12), check("natural moving", 1, 56, True)
+    host.mode("game", 0, 0), check("natural still", 40, 200, True)
+    host.mode("gamesky"), check("natural, few draws", 1, 39, True)
+    host.mode("resize", 0, 0, 1), host.mode("game"), check("resized", 1, 39, True)
+    host.mode("resize", 0, 0, 1), host.mode("game"), check("resized back", 1, 39, True)
+    host.mode("ui", wait=2), check("no place: whole frame", 1, 39, ui=False)
+    host.mode("game", wait=1), check("found again", 1, 39, True)
+    host.page("set:Motion Blur/Keep HUD sharp=0", 0.5)
+    soft = ui_errors(host.shot())
+    print("HUD with Keep HUD sharp off:", soft)
+    bad += soft == (0, 0, 0)
+    host.page("blurstats", 0.3)
+    code, log, hl = host.close(), host.log(), host.text("host.log")
+    print("\n".join(l for l in log.splitlines() if "world11" in l or "blurstats" in l or "watchdog" in l), "\n" + hl[-300:])
+    bad += code != 0 or "client unloaded" not in hl or "FAILED" in hl
+    print(f"exit {code}; {'ALL OK' if not bad else str(bad) + ' BAD'}")
+    return bad
 
 
 def shots(out, items):
@@ -289,13 +522,76 @@ def shots(out, items):
     return code != 0
 
 
+def colors():
+    """The Saturation module: how far apart red, green and blue are in the world, and the HUD's bar (magenta: it gets darker red with
+    less, "World only" must leave it alone)."""
+    host, bad = Host(debug=True), 0
+    def look(cmd=None, wait=0.4):
+        if cmd:
+            host.page(cmd, wait)
+        a = host.shot().astype(float)[:, :, :3]
+        h, w, _ = a.shape
+        world, bar = a[int(h * .65):int(h * .9), int(w * .3):int(w * .7)], a[h - 50:h - 20, w // 2 - 150:w // 2 + 150].reshape(-1, 3).mean(0)
+        return float((world.max(-1) - world.min(-1)).mean()), float(np.abs(bar - [255, 0, 255]).max())
+    def check(name, low, high, hud, now):  # hud: True = the bar as the game drew it, False = changed too
+        nonlocal bad
+        ok = low <= now[0] <= high and (now[1] < 2) == hud
+        bad += not ok
+        print(f"{'ok ' if ok else 'BAD'} {name:22} color {now[0]:6.2f}, HUD {'as it was' if now[1] < 2 else 'changed'}", flush=True)
+    for m in ("Watermark", "Module List"):
+        host.page(f"set:{m}/Enabled=0", 0)
+    layouts = ("game", "gamesky", "merged", "cross") if D3D11 else ("ui", "f5msaa", "f5own", "crosshair", "merged", "msaa")
+    for mode in layouts:
+        host.mode(mode, 0, 0, 1)
+        off = look("set:Saturation/Enabled=0")
+        check(mode + " off", 1, 255, True, off)
+        host.page("set:Saturation/Apply to=0", 0), host.page("set:Saturation/Amount=0", 0), host.page("set:Saturation/Enabled=1", 0)
+        # Until the place between world and HUD is found the HUD changes too, or (a place that doesn't show is tried) nothing does.
+        start, plain, right = time.time(), 0, 0
+        while right < 3 and time.time() < start + 15:
+            now = look()
+            plain, right = plain + (now[0] > .6), right + 1 if now[0] <= .6 and now[1] < 2 else 0
+        check(mode + " world 0%", 0, .6, True, now), print(f"    right after {time.time() - start:.1f} s, {plain} pictures without the effect")
+        check(mode + " world 200%", off[0] * 1.3, 255, True, look("set:Saturation/Amount=200"))
+        check(mode + " world 100%", off[0] - .3, off[0] + .3, True, look("set:Saturation/Amount=100"))
+        check(mode + " screen 0%", 0, .6, False, look("set:Saturation/Apply to=1", .1) and look("set:Saturation/Amount=0"))
+    # another layout while it is on: the old colors at most until the client has seen that its place doesn't show there (some 60 frames)
+    host.page("set:Saturation/Apply to=0")
+    for mode in layouts * 2:
+        host.mode(mode, 0, 0, .15)
+        start, last = time.time(), 0.
+        while time.time() < start + 5:
+            if look()[0] > .6:
+                last = time.time() - start
+        bad += last > 3
+        print(f"{'ok ' if last <= 3 else 'BAD'} to {mode:19} old colors until {last:.1f} s", flush=True)
+    host.page("set:Motion Blur/Enabled=1"), host.mode(layouts[0], 90, 0, 3)
+    a = host.shot()
+    now, d = look(), detail(a, .6)
+    check("with Motion Blur", 0, .6, True, now), (bad := bad + (d > 39))
+    print(f"{'ok ' if d <= 39 else 'BAD'} blurred too, detail {d:.1f}")
+    code = host.close()
+    print("\n".join(l for l in host.log().splitlines() if any(k in l for k in ("isn't on the screen", "no place", "the screen is", "that place"))))
+    bad += code != 0 or "severity" in host.text("host.log")
+    print(f"exit {code}; {'ALL OK' if not bad else str(bad) + ' BAD'}")
+    return bad
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "shots":
         sys.exit(shots(sys.argv[2], sys.argv[3:]))
+    if sys.argv[1] == "picture":
+        sys.exit(picture())
+    if sys.argv[1] == "world":
+        sys.exit(world())
+    if sys.argv[1] == "colors":
+        sys.exit(colors())
     if sys.argv[1] == "clicks":
         sys.exit(clicks())
     if sys.argv[1] == "resolution":
         sys.exit(resolution())
+    if sys.argv[1] == "unlock":
+        sys.exit(unlock())
     if sys.argv[1] == "exit":
         sys.exit(leave())
     if sys.argv[1] == "modules":

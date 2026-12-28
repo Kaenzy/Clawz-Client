@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- bin\ClawzInjector12670.exe loads bin\Clawz12670.dll into the running 1.26.70 game. -->
+  <PropertyGroup>
+    <AssemblyName>ClawzInjector12670</AssemblyName>
+  </PropertyGroup>
+  <Import Project="..\..\shared\Injector\Injector.props" />
+</Project>

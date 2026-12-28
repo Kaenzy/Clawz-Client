@@ -5,7 +5,7 @@
 <br><br>
 
 [![Download](https://img.shields.io/github/v/release/Kaenzy/Clawz-Client?style=for-the-badge&label=Download&color=A78BFA&labelColor=1C1B25)](https://github.com/Kaenzy/Clawz-Client/releases/latest)
-![Minecraft](https://img.shields.io/badge/Minecraft-1.26.71_·_1.26.51_·_1.1.5-A78BFA?style=for-the-badge&labelColor=1C1B25)
+![Minecraft](https://img.shields.io/badge/Minecraft-1.26.71_·_1.26.70_·_1.26.51_·_1.1.5-A78BFA?style=for-the-badge&labelColor=1C1B25)
 [![License](https://img.shields.io/badge/License-do_what_you_want-A78BFA?style=for-the-badge&labelColor=1C1B25)](LICENSE)
 
 <br>
@@ -56,7 +56,7 @@ Needs Visual Studio 2026 with C++, the .NET SDK 8+ and Python 3. The launcher an
 | --- | --- |
 | `1.1.5` | client for 1.1.5 |
 | `gdk` | client for everything newer |
-| `1.26.51` `1.26.71` | offsets and signatures per version |
+| `1.26.51` `1.26.70` `1.26.71` | offsets and signatures per version |
 | `shared` | menu, modules, launcher |
 
 ## License

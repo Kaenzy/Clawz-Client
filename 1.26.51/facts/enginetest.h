@@ -9,6 +9,7 @@ constexpr uint32_t kUiVtable = 0xE9958B0, kDrawTextFn = 0x662FF50, kDrawImageFn 
 constexpr uint32_t kSetupUiDrawing = 0x4830490;
 constexpr int kActorLevel = 0x1D8, kPlayerClient = 0xD70;            // Actor -> Level, LocalPlayer -> ClientInstance
 constexpr int kScreenAlive = 0x98, kScreenGui = 0xA8;                // ScreenContext: GuiData pointer with its alive flag
+constexpr bool kTextView = false;                                     // drawText takes a string view, else a std::string
 // Queued text: size, color, alpha, shadow byte, caret, measure (2 floats), align
 constexpr int kTextSize = 0x60, kTextColor = 0x38, kTextAlpha = 0x44, kTextShadow = 0x48, kTextCaret = 0x4C, kTextMeasure = 0x50, kTextAlign = 0x58;
 constexpr uint32_t kRenderMesh = 0x4B04470;                           // mce::Mesh::_renderMesh, the end of every draw

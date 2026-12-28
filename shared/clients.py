@@ -17,5 +17,7 @@ for path in glob.glob("*/client.json"):
     client |= {"version": open(os.path.join(folder, "version.txt")).read().strip(), "url": URL + tag + "/" + dll, "sha256": hashlib.sha256(data).hexdigest()}
     clients.append(client)
 clients.sort(key=lambda c: [int(n) for n in c["game"].split(".")], reverse=True)
-json.dump({"format": 1, "clients": clients}, open("release/clients.json", "w", encoding="utf-8", newline="\n"), indent=2)
+exe = open("release/Clawz.exe", "rb").read()
+launcher = {"version": open("shared/Launcher/version.txt").read().strip(), "url": URL + tag + "/Clawz.exe", "sha256": hashlib.sha256(exe).hexdigest()}
+json.dump({"format": 1, "launcher": launcher, "clients": clients}, open("release/clients.json", "w", encoding="utf-8", newline="\n"), indent=2)
 print("clients.json:", tag, *(c["game"] for c in clients))
