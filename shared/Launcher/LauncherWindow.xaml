@@ -54,17 +54,65 @@
     </Setter.Value>
    </Setter>
   </Style>
-  <Style x:Key="Switch" TargetType="CheckBox">
+  <Geometry x:Key="SyncIcon">M2,7 A6,6 0 0 1 13,5 M13,1.5 L13,5 L9.5,5 M14,9 A6,6 0 0 1 3,11 M3,14.5 L3,11 L6.5,11</Geometry>
+  <Geometry x:Key="ChatIcon">M3,2.5 L13,2.5 A2,2 0 0 1 15,4.5 L15,9.5 A2,2 0 0 1 13,11.5 L8,11.5 L4.5,14.5 L4.5,11.5 L3,11.5 A2,2 0 0 1 1,9.5 L1,4.5 A2,2 0 0 1 3,2.5 Z</Geometry>
+  <!-- A setting: icon (Tag), name (Content), what it does, switch. The whole row can be clicked. -->
+  <Style x:Key="SwitchRow" TargetType="CheckBox">
    <Setter Property="Cursor" Value="Hand"/>
-   <Setter Property="VerticalAlignment" Value="Center"/>
+   <Setter Property="Foreground" Value="#F3F3F8"/>
    <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusOutline}"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
-    <Border x:Name="Track" Width="38" Height="22" CornerRadius="11" Background="#34303F" BorderBrush="#4B4558" BorderThickness="1">
-     <Ellipse x:Name="Knob" Width="14" Height="14" Fill="#BDB2D7" HorizontalAlignment="Left" Margin="3,0"/>
+    <Border x:Name="Row" Background="Transparent" CornerRadius="7" Padding="12,9">
+     <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <Path Data="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Stroke="#BDB2D7" StrokeThickness="1.2" VerticalAlignment="Center"/>
+      <ContentPresenter Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0"/>
+      <!-- One shape for fill and outline: a Border draws them apart and the dark card shows through between them. -->
+      <Grid Grid.Column="2" Width="38" Height="22" VerticalAlignment="Center" UseLayoutRounding="False" SnapsToDevicePixels="False">
+       <Rectangle x:Name="Track" RadiusX="11" RadiusY="11" Fill="#34303F" Stroke="#5A5369" StrokeThickness="1"/>
+       <Ellipse x:Name="Knob" Width="14" Height="14" Fill="#BDB2D7" HorizontalAlignment="Left" Margin="4,0"/>
+      </Grid>
+     </Grid>
     </Border>
     <ControlTemplate.Triggers>
-     <Trigger Property="IsChecked" Value="True"><Setter TargetName="Track" Property="Background" Value="#C9B9F7"/><Setter TargetName="Track" Property="BorderBrush" Value="#C9B9F7"/><Setter TargetName="Knob" Property="Fill" Value="#201B2A"/><Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#2B2835"/></Trigger>
+     <Trigger Property="IsChecked" Value="True"><Setter TargetName="Track" Property="Fill" Value="#C9B9F7"/><Setter TargetName="Track" Property="StrokeThickness" Value="0"/><Setter TargetName="Knob" Property="Fill" Value="#201B2A"/><Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/></Trigger>
     </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Card" TargetType="Border">
+   <Setter Property="Background" Value="#211F29"/>
+   <Setter Property="BorderBrush" Value="#403B4A"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="CornerRadius" Value="12"/>
+   <Setter Property="Padding" Value="5"/>
+  </Style>
+  <Style x:Key="SectionTitle" TargetType="TextBlock">
+   <Setter Property="Foreground" Value="#B7B2C6"/>
+   <Setter Property="FontSize" Value="12"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Margin" Value="4,0,0,7"/>
+   <Setter Property="TextWrapping" Value="Wrap"/>
+  </Style>
+  <Style x:Key="RowText" TargetType="TextBlock">
+   <Setter Property="Foreground" Value="#B7B2C6"/>
+   <Setter Property="FontSize" Value="12"/>
+   <Setter Property="Margin" Value="0,2,0,0"/>
+   <Setter Property="TextWrapping" Value="Wrap"/>
+  </Style>
+  <Style TargetType="ScrollBar">
+   <Setter Property="Width" Value="6"/>
+   <Setter Property="MinWidth" Value="6"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+    <Track x:Name="PART_Track" IsDirectionReversed="True">
+     <Track.Thumb><Thumb MinHeight="28"><Thumb.Template><ControlTemplate TargetType="Thumb">
+      <Border x:Name="Bar" CornerRadius="3" Background="#4B4558"/>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bar" Property="Background" Value="#6A627C"/></Trigger>
+       <Trigger Property="IsDragging" Value="True"><Setter TargetName="Bar" Property="Background" Value="#8C82A3"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+    </Track>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="VersionItem" TargetType="ComboBoxItem">
@@ -146,46 +194,54 @@
    </Grid>
    <ScrollViewer x:Name="SettingsPanel" Grid.Row="1" Grid.RowSpan="3" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" VerticalContentAlignment="Center">
     <Grid MinHeight="{Binding ViewportHeight, ElementName=SettingsPanel}">
-    <StackPanel MaxWidth="520" Margin="8,4" VerticalAlignment="Center">
-     <Border CornerRadius="14" BorderThickness="1" Background="#211F29" BorderBrush="#403B4A" Padding="20,16">
-      <StackPanel>
-       <DockPanel LastChildFill="False">
-        <TextBlock Text="Clawz" FontSize="25" FontWeight="SemiBold"/>
-        <TextBlock x:Name="ClientVersion" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#D2C0FA" FontWeight="SemiBold" FontSize="14"/>
-       </DockPanel>
-       <TextBlock x:Name="About" Foreground="#BFBCD0" TextWrapping="Wrap" Margin="0,3,0,0" FontSize="13"/>
-      </StackPanel>
-     </Border>
-     <Border x:Name="SyncCard" Background="#211F29" BorderBrush="#403B4A" BorderThickness="1" CornerRadius="12" Padding="16,11" Margin="0,12,0,0">
-      <DockPanel>
-       <CheckBox x:Name="SyncSwitch" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="SyncClick" AutomationProperties.Name="Same settings in all versions"/>
-       <ItemsControl x:Name="SyncChoice" DockPanel.Dock="Right" VerticalAlignment="Center" Focusable="False">
-        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-        <ItemsControl.ItemTemplate><DataTemplate>
-         <Button Style="{StaticResource ButtonShape}" Height="28" Width="70" Margin="0,0,6,0" Background="#34303F" BorderBrush="#4B4558" BorderThickness="1" Foreground="#F3F3F8" FontSize="12" Click="SyncChoiceClick" Content="{Binding Folder}" AutomationProperties.Name="{Binding Folder}"/>
-        </DataTemplate></ItemsControl.ItemTemplate>
-       </ItemsControl>
-       <StackPanel VerticalAlignment="Center">
-        <TextBlock Text="Same settings in all versions" FontSize="14" FontWeight="SemiBold"/>
-        <TextBlock x:Name="SyncText" Foreground="#BFBCD0" FontSize="12" Margin="0,2,8,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+    <StackPanel MaxWidth="600" Margin="8,4" VerticalAlignment="Center">
+     <StackPanel x:Name="General" Margin="0,0,0,18">
+      <TextBlock Text="General" Style="{StaticResource SectionTitle}"/>
+      <Border Style="{StaticResource Card}">
+       <StackPanel>
+        <Grid x:Name="SyncRow">
+         <CheckBox x:Name="SyncSwitch" Style="{StaticResource SwitchRow}" Tag="{StaticResource SyncIcon}" Click="SyncClick" AutomationProperties.Name="Same settings in all versions">
+          <StackPanel>
+           <TextBlock Text="Same settings in all versions" FontSize="14" FontWeight="SemiBold"/>
+           <TextBlock x:Name="SyncText" Style="{StaticResource RowText}" AutomationProperties.LiveSetting="Polite"/>
+          </StackPanel>
+         </CheckBox>
+         <ItemsControl x:Name="SyncChoice" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,62,0" Focusable="False">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate><DataTemplate>
+           <Button Style="{StaticResource ButtonShape}" Height="28" Width="70" Margin="0,0,6,0" Background="#34303F" BorderBrush="#4B4558" BorderThickness="1" Foreground="#F3F3F8" FontSize="12" Click="SyncChoiceClick" Content="{Binding Folder}" AutomationProperties.Name="{Binding Folder}"/>
+          </DataTemplate></ItemsControl.ItemTemplate>
+         </ItemsControl>
+        </Grid>
+        <Border x:Name="GeneralLine" Height="1" Background="#35313F" Margin="40,3,12,3"/>
+        <CheckBox x:Name="DiscordSwitch" Style="{StaticResource SwitchRow}" Tag="{StaticResource ChatIcon}" Checked="DiscordChanged" Unchecked="DiscordChanged" AutomationProperties.Name="DiscordRPC">
+         <StackPanel>
+          <TextBlock Text="DiscordRPC" FontSize="14" FontWeight="SemiBold"/>
+          <TextBlock Text="Shows Clawz in your Discord status." Style="{StaticResource RowText}"/>
+         </StackPanel>
+        </CheckBox>
        </StackPanel>
-      </DockPanel>
-     </Border>
-     <TextBlock x:Name="FolderHeading" Text="Folders" Foreground="#D3CEDF" FontSize="13" FontWeight="SemiBold" Margin="2,17,0,7" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-     <Border Background="#211F29" BorderBrush="#403B4A" BorderThickness="1" CornerRadius="12" Padding="5">
+      </Border>
+     </StackPanel>
+     <TextBlock x:Name="FolderHeading" Text="Folders" Style="{StaticResource SectionTitle}" AutomationProperties.LiveSetting="Polite"/>
+     <Border Style="{StaticResource Card}">
       <UniformGrid x:Name="FolderButtons" Rows="1">
        <Button x:Name="ConfigsFolder" Style="{StaticResource FolderShortcut}" Click="OpenFolderClick" Content="Configs" AutomationProperties.HelpText="Open saved Clawz configs"/>
        <Button x:Name="PacksFolder" Style="{StaticResource FolderShortcut}" Margin="2,0" Click="OpenFolderClick" Content="Resource packs" AutomationProperties.HelpText="Open Minecraft resource packs"/>
        <Button x:Name="ExtraFolder" Style="{StaticResource FolderShortcut}" Click="OpenFolderClick" Content="Settings and log"/>
       </UniformGrid>
      </Border>
-     <TextBlock x:Name="LinkHeading" Text="Links" Foreground="#D3CEDF" FontSize="13" FontWeight="SemiBold" Margin="2,14,0,7" AutomationProperties.LiveSetting="Polite"/>
-     <Border Background="#211F29" BorderBrush="#403B4A" BorderThickness="1" CornerRadius="12" Padding="5">
-      <StackPanel>
-       <Button Style="{StaticResource FolderShortcut}" Margin="0,0,0,2" Tag="{StaticResource DownloadIcon}" Click="OpenLinkClick" Content="Get Bedrock Launcher for other Minecraft versions" ToolTip="Opens github.com in your browser" AutomationProperties.HelpText="Open the Bedrock Launcher download page on GitHub"/>
-       <Button x:Name="ClawzLink" Style="{StaticResource FolderShortcut}" Tag="{StaticResource CodeIcon}" Click="OpenLinkClick" Content="Clawz on GitHub" ToolTip="Opens github.com in your browser" AutomationProperties.HelpText="Open the Clawz source code and downloads on GitHub"/>
-      </StackPanel>
+     <TextBlock x:Name="LinkHeading" Text="Links" Style="{StaticResource SectionTitle}" Margin="4,18,0,7" AutomationProperties.LiveSetting="Polite"/>
+     <Border Style="{StaticResource Card}">
+      <UniformGrid Rows="1">
+       <Button Style="{StaticResource FolderShortcut}" Margin="0,0,1,0" Tag="{StaticResource DownloadIcon}" Click="OpenLinkClick" Content="Get Bedrock Launcher" ToolTip="For other Minecraft versions. Opens github.com in your browser" AutomationProperties.HelpText="Open the Bedrock Launcher download page on GitHub, for other Minecraft versions"/>
+       <Button x:Name="ClawzLink" Style="{StaticResource FolderShortcut}" Margin="1,0,0,0" Tag="{StaticResource CodeIcon}" Click="OpenLinkClick" Content="Clawz on GitHub" ToolTip="Opens github.com in your browser" AutomationProperties.HelpText="Open the Clawz source code and downloads on GitHub"/>
+      </UniformGrid>
      </Border>
+     <DockPanel Margin="4,16,4,0">
+      <TextBlock x:Name="ClientVersion" DockPanel.Dock="Right" Foreground="#A9A4B8" FontSize="12"/>
+      <TextBlock x:Name="About" Foreground="#A9A4B8" FontSize="12" TextWrapping="Wrap" Margin="0,0,16,0"/>
+     </DockPanel>
     </StackPanel>
     </Grid>
    </ScrollViewer>

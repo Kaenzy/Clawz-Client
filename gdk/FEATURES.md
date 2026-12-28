@@ -11,7 +11,7 @@ Everything is free: no account, key or activation, and the client itself needs n
 | World | Time Changer, Weather Changer, Hitboxes, Waypoints, Block Overlay, Break Progress, Item Physics |
 | Misc | Entity Smoothing, Unlock FPS, Pause FPS Limit (on by default; only while nobody is at the game), No Auto Offhand, Anti-AFK, Hive Utils |
 
-Also in: HUD editor, saved configs, keybinds, themes, menu size and layout, live previews.
+Also in: HUD editor, saved configs, keybinds, themes, menu size and layout, live previews, Discord status (switch in the launcher's settings).
 
 ## HUD elements
 All of them have the same card settings (fill solid / gradient / none, colors, border and its width, accent bar on any side,

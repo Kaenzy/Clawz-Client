@@ -199,7 +199,7 @@ public partial class LauncherWindow : Window
     private void ShowAbout()
     {
         string from = Client.Embedded() != null ? "Your settings stay on your PC." : "Clawz comes from GitHub, your settings stay on your PC.";
-        About.Text = "Free, no account. " + from + (Selected is VersionEntry selected ? $"\nClawz {selected.ClientVersion} for Minecraft {selected.Client.GameVersion}" : "");
+        About.Text = (Selected is VersionEntry selected ? $"Clawz {selected.ClientVersion} for Minecraft {selected.Client.GameVersion}\n" : "") + "Free, no account. " + from;
     }
 
     private string FolderTitle => Selected is VersionEntry selected ? "Folders of " + selected.Client.GameVersion : "Folders";
@@ -213,6 +213,7 @@ public partial class LauncherWindow : Window
         LinkHeading.Text = LinkTitle;
         FolderButtons.IsEnabled = Selected != null;
         ShowSync();
+        DiscordSwitch.IsChecked = Preferences.Discord;
         Play.IsDefault = false;
         Back.Focus();
     }
@@ -277,7 +278,12 @@ public partial class LauncherWindow : Window
 
     private void ShowSync(List<Client>? choice = null)
     {
-        SyncCard.Visibility = clients.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        static Visibility When(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
+        bool sync = clients.Count > 1, discord = clients.Exists(client => client.Gdk);
+        SyncRow.Visibility = When(sync);
+        DiscordSwitch.Visibility = When(discord);
+        GeneralLine.Visibility = When(sync && discord);
+        General.Visibility = When(sync || discord);
         SyncSwitch.IsChecked = choice != null || Preferences.Sync;
         SyncChoice.ItemsSource = choice;
         SyncText.Text = choice != null ? "Start with the settings of"
@@ -306,6 +312,12 @@ public partial class LauncherWindow : Window
         string? error = Preferences.SyncError;
         ShowSync();
         if (error != null) SyncText.Text = error;
+    }
+
+    private void DiscordChanged(object sender, RoutedEventArgs e)
+    {
+        Preferences.Discord = DiscordSwitch.IsChecked == true;
+        DiscordSwitch.IsChecked = Preferences.Discord; // what was saved
     }
 
     private const string LinkTitle = "Links";

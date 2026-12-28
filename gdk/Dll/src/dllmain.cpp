@@ -28,6 +28,7 @@
 #include "doll.h"
 #include "state.h"
 #include "paths.h"
+#include "discord.h"
 #include "watchdog.h"
 #include "gameinput.h"
 #include "uitree.h"
@@ -922,6 +923,7 @@ namespace
         MH_EnableHook(MH_ALL_HOOKS);
         Log("hooks installed");
         Watchdog::Start();
+        Discord::Start();
 
         // The injector asks a running copy to unload by creating clawz.unload in the data folder.
         const std::wstring unloadFlag = Paths::DirW() + L"clawz.unload";
@@ -936,6 +938,7 @@ namespace
         if (!g_presentThread || WaitForSingleObject(g_modulesOff, 2000) != WAIT_OBJECT_0) SwitchModulesOff();
         WaitForSingleObject(g_modulesOff, INFINITE);
         UiTree::WaitHudRestored();
+        Discord::Shutdown();
         Watchdog::Shutdown();
         Game::Shutdown();
         Platform::Uninstall();

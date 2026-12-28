@@ -14,6 +14,9 @@ internal static class Preferences
     /// <summary>Why the last sync didn't work.</summary>
     internal static string? SyncError { get => Read("syncError"); set => Write("syncError", value?.ReplaceLineEndings(" ")); }
 
+    /// <summary>"Playing Clawz" on Discord. The clients read this line themselves, also while playing (gdk\Dll\src\core\discord.cpp).</summary>
+    internal static bool Discord { get => Read("discord") != "0"; set => Write("discord", value ? null : "0"); }
+
     /// <summary>A newer launcher that doesn't start on this PC: not tried again.</summary>
     internal static string? FailedLauncher { get => Read("failedLauncher"); set => Write("failedLauncher", value); }
 

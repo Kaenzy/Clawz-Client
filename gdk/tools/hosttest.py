@@ -4,6 +4,7 @@
   python gdk/tools/hosttest.py <version> modules               every module's page and switch, and the saved config
   python gdk/tools/hosttest.py <version> resolution            the resolution changes while the menu is open: picture, cursor, dragging, new swap chain
   python gdk/tools/hosttest.py <version> waypoints [shots dir] the waypoint editor: add by coordinates, rename, delete, by mouse and keyboard
+  python gdk/tools/hosttest.py <version> discord               the Discord status, against a pipe of its own
   python gdk/tools/hosttest.py <version> unlock                Unlock FPS replaces the swap chain: picture, resizes, the game's next chain, unload
   python gdk/tools/hosttest.py <version> d3d11 <any of these except blur>   the same in a D3D11 game whose Windows has a broken d3d12.dll
   python gdk/tools/hosttest.py <version> d3d11 picture         there: our drawing leaves the game's picture alone, motion blur, unload
@@ -423,6 +424,67 @@ def waypoints(out=None):
     return bad
 
 
+def discord():
+    """Discord status against a pipe of our own: handshake, the activity, ping, the launcher's switch, Discord closing, unload."""
+    import _winapi, json, struct
+    name, bad = rf"\\.\pipe\clawz-test-{os.getpid()}-", 0
+    os.environ["CLAWZ_DISCORD_PIPE"] = name
+
+    def server(): return _winapi.CreateNamedPipe(name + "0", _winapi.PIPE_ACCESS_DUPLEX, _winapi.PIPE_WAIT, 1, 65536, 65536, 0, 0)
+
+    def frame(pipe, seconds):
+        """The next frame; None = nothing came, "gone" = the client closed the pipe."""
+        end = time.time() + seconds
+        while time.time() < end:
+            try:
+                if _winapi.PeekNamedPipe(pipe)[0] >= 8:
+                    op, size = struct.unpack("<II", _winapi.ReadFile(pipe, 8)[0])
+                    return op, json.loads(_winapi.ReadFile(pipe, size)[0])
+            except OSError as e:
+                if e.winerror not in (230, 536):  # nobody has connected yet
+                    return "gone"
+            time.sleep(0.05)
+
+    def send(pipe, op, data):
+        data = json.dumps(data, separators=(",", ":")).encode()
+        _winapi.WriteFile(pipe, struct.pack("<II", op, len(data)) + data)
+
+    def check(what, ok, got=""):
+        nonlocal bad
+        bad += not ok
+        print(f"{'ok ' if ok else 'BAD'} {what:34} {got}", flush=True)
+
+    def shown(pipe, what, seconds):
+        hello = frame(pipe, seconds)
+        check(what + ": handshake", hello == (0, {"v": 1, "client_id": "1"}), hello)
+        send(pipe, 1, {"cmd": "DISPATCH", "evt": "READY"})
+        got = frame(pipe, 4)
+        activity = got[1]["args"]["activity"] if got and got != "gone" else {}
+        check(what + ": activity", activity.get("state") and VERSION not in str(activity) and abs(activity["timestamps"]["start"] / 1000 - time.time()) < 120, activity)
+
+    pipe = server()
+    host = Host()
+    config = os.path.join(host.tmp.name, "Clawz", "launcher.cfg")
+    shown(pipe, "start", 5)
+    send(pipe, 3, {"a": 1})
+    check("ping", (got := frame(pipe, 4)) == (4, {"a": 1}), got)
+    open(config, "w").write("version=x\ndiscord=0\n")
+    check("switched off", (got := frame(pipe, 5)) == "gone", got)
+    _winapi.CloseHandle(pipe)
+    pipe = server()
+    check("stays off", (got := frame(pipe, 5)) is None, got)
+    open(config, "w").write("version=x\n")
+    shown(pipe, "switched on", 5)
+    _winapi.CloseHandle(pipe)  # Discord is closed
+    time.sleep(3)
+    pipe = server()
+    shown(pipe, "Discord is back", 20)
+    code = host.close()
+    check("unload", frame(pipe, 1) == "gone" and code == 0, f"exit {code}")
+    print("ALL OK" if not bad else f"{bad} BAD")
+    return bad
+
+
 def unlock():
     """Unlock FPS replaces the swap chain by one that allows tearing: once, the picture stays whole, resizes and new chains go on working."""
     host, bad = Host(debug=True), 0
@@ -639,6 +701,8 @@ if __name__ == "__main__":
         sys.exit(resolution())
     if sys.argv[1] == "waypoints":
         sys.exit(waypoints(sys.argv[2] if len(sys.argv) > 2 else None))
+    if sys.argv[1] == "discord":
+        sys.exit(discord())
     if sys.argv[1] == "unlock":
         sys.exit(unlock())
     if sys.argv[1] == "exit":
