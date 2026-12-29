@@ -122,6 +122,20 @@ namespace
         uint8_t* m_changed = nullptr;
     };
 
+    // The game's own shared_ptr, held weakly: it stays valid to ask for after the HUD is gone.
+    std::mutex s_modelLock;
+    std::weak_ptr<void> s_hudModel;
+    uintptr_t s_hudModelRaw[2]{};
+    void NoteHudModel(uintptr_t view)
+    {
+        uintptr_t controller = 0, raw[2]{};
+        if (!Game::Read(view + Off::kViewController, controller) || !controller || !Game::Read(reinterpret_cast<const void*>(controller + Off::kControllerModel), raw, sizeof raw) || !raw[0] || !raw[1]) return;
+        std::lock_guard lock(s_modelLock);
+        if (raw[0] == s_hudModelRaw[0] && raw[1] == s_hudModelRaw[1] && !s_hudModel.expired()) return;
+        s_hudModelRaw[0] = raw[0], s_hudModelRaw[1] = raw[1];
+        s_hudModel = *reinterpret_cast<const std::shared_ptr<void>*>(controller + Off::kControllerModel);
+    }
+
     using SetupAndRenderFn = void(__fastcall*)(void* view, void* ctx);
     SetupAndRenderFn oSetupAndRender;
     std::atomic<void*> s_ctx = nullptr;
@@ -153,6 +167,7 @@ namespace
         }
         const std::string name = UiTree::Name(root);
         NoteScreen(name);
+        if (name == "hud_screen") NoteHudModel(reinterpret_cast<uintptr_t>(view));
         const size_t slash = request.find('/'); // "screen/control": only that control's subtree
         if (!request.empty() && name == request.substr(0, slash))
         {
@@ -266,6 +281,11 @@ namespace UiTree
         (beforeRender ? s_before : s_listeners).push_back(listener);
     }
 
+    std::shared_ptr<void> HudModel()
+    {
+        std::lock_guard lock(s_modelLock);
+        return s_hudModel.lock();
+    }
     bool GameScreenOpen() { return s_screenOpen && GetTickCount64() - s_screenAt < 1000; }
     bool PauseScreenOpen() { return pretendPaused || (s_pauseOpen && GameScreenOpen()); }
     void AddDrawFilter(const DrawFilter& filter)

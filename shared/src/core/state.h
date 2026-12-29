@@ -53,6 +53,17 @@ namespace State
     inline std::atomic<int> chatWheel = 0;
     // Last cursor the game requested: null means in-world (crosshair visible).
     inline std::atomic<bool> gameCursorVisible = true;
+    // A screen of the game with a text field may be open (chat, sign, search): the menu key belongs to it, Shift too.
+    inline std::atomic<bool> gameTyping = false;
+
+    // Keys that write or edit text.
+    inline bool TypingKey(int vk)
+    {
+        return (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9') || (vk >= 0x60 && vk <= 0x6F) /* numpad */ || (vk >= 0xBA && vk <= 0xE2) /* OEM */ ||
+               vk == 0x08 || vk == 0x09 || vk == 0x0D || vk == 0x20 /* back, tab, enter, space */ || (vk >= 0x23 && vk <= 0x28) /* end, home, arrows */ || vk == 0x2E /* delete */;
+    }
+    // The menu key closes the menu everywhere, but opens it only where it can't be meant for a text field of the game.
+    inline bool MenuKeyWorks() { return open || !gameCursorVisible || (!gameTyping && !TypingKey(menuKey)); }
     // Unlock FPS: present without waiting for vsync, optionally capped (0 = no cap).
     inline std::atomic<bool> vsyncOff = false;
     inline std::atomic<float> fpsLimit = 0.f;

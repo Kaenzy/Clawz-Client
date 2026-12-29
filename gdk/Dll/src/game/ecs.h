@@ -99,6 +99,21 @@ namespace Game
         static constexpr uint32_t type_hash = 0x4F6BA419;
         int type;
     };
+    // The entity's id for the server, the one in the player list.
+    struct ActorUniqueIDComponent : IEntityComponent
+    {
+        static constexpr uint32_t type_hash = 0x18F957AF;
+        int64_t id;
+    };
+    // Who a player is for the server. Its size and the UUID's place are the same in all three versions.
+    struct UserEntityIdentifierComponent : IEntityComponent
+    {
+        static constexpr uint32_t type_hash = 0x0B845379;
+        uint8_t other[0xB8];
+        uint64_t uuid[2];
+        uint8_t rest[0x250 - 0xC8];
+    };
+    static_assert(sizeof(UserEntityIdentifierComponent) == 0x250);
     constexpr int kActorPlayer = 0x13F, kActorMobBit = 0x100;
 
     // Actor flags (std::bitset<130>): bit 1 sneaking, 5 invisible, 16 immobile (no AI).

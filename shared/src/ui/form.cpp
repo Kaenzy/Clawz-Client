@@ -53,6 +53,17 @@ namespace Theme
         return enter;
     }
 
+    void KeyField(const char* id, const char* title, int& key, float& hover, float width)
+    {
+        KeyRow(id, title, nullptr, key, hover, width, KeyConflictText(&key, key));
+    }
+    const char* KeyText(int key)
+    {
+        static char name[48];
+        KeyName(key, name, sizeof name);
+        return name;
+    }
+
     int Choice(const char* id, const std::vector<const char*>& items, int selected, float width) { return Segmented(id, items, selected, width, 26.f); }
 
     int Buttons(const char* id, const char* primary, const char* secondary, float width)

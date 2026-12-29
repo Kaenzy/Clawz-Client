@@ -8,6 +8,8 @@
 #include "platform.h"
 #include "gameinput.h"
 #include "clicks.h"
+#include "game.h"
+#include "uitree.h"
 #include "modules.h"
 #include "imgui.h"
 #include <windowsx.h>
@@ -139,7 +141,8 @@ namespace
             if (!repeat) Push({Ev::Bind, vk});
             return true;
         }
-        if (!repeat && vk == State::menuKey && !State::textInput)
+        const bool mouse = vk == VK_MBUTTON || vk == VK_XBUTTON1 || vk == VK_XBUTTON2; // types nothing
+        if (!repeat && vk == State::menuKey && (mouse || !State::textInput) && State::MenuKeyWorks())
         {
             Push({Ev::Toggle});
             return true;
@@ -159,6 +162,10 @@ namespace
             if (int c = CharFor(vk)) Push({Ev::Char, c});
         return true;
     }
+
+    // The mouse as keys. In the world the game's readings report it (gameinput.cpp), everywhere else window messages:
+    // one source at a time, or a click counts twice.
+    bool OtherSource(bool fromGame) { return !fromGame && !State::open && !State::gameCursorVisible && GameInputHooks::Reading(); }
 }
 
 namespace Input
@@ -168,6 +175,12 @@ namespace Input
         s_sawKeys = true;
         if (vk > 0 && vk < 256) s_down[vk] = down;
         return OnKey(vk, down, repeat, false); // characters come from CharacterReceived
+    }
+
+    bool MouseKey(int vk, bool down, bool fromGame)
+    {
+        if (down && OtherSource(fromGame)) return false;
+        return OnKey(vk, down, false, false);
     }
 
     bool Char(int c)
@@ -260,6 +273,19 @@ namespace Menu
             bool down = msg != WM_LBUTTONUP && msg != WM_RBUTTONUP;
             Push({Ev::Pos, 0, static_cast<float>(GET_X_LPARAM(lp)), static_cast<float>(GET_Y_LPARAM(lp))});
             Push({Ev::Button, button, 0, 0, down});
+            return down;
+        }
+        case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MBUTTONDBLCLK:
+        case WM_XBUTTONDOWN: case WM_XBUTTONUP: case WM_XBUTTONDBLCLK:
+        {
+            const bool middle = msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP || msg == WM_MBUTTONDBLCLK;
+            const bool down = msg != WM_MBUTTONUP && msg != WM_XBUTTONUP;
+            const int vk = middle ? VK_MBUTTON : GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2;
+            const bool forMenu = middle && open && !(down && (State::bindingKey || State::menuKey == VK_MBUTTON));
+            const bool taken = Input::MouseKey(vk, down, false);
+            if (!forMenu) return taken;
+            Push({Ev::Pos, 0, static_cast<float>(GET_X_LPARAM(lp)), static_cast<float>(GET_Y_LPARAM(lp))});
+            Push({Ev::Button, 2, 0, 0, down}); // pins a module
             return down;
         }
         case WM_POINTERUPDATE:
@@ -368,6 +394,10 @@ namespace Menu
             AddMousePos(io, s_virtualX, s_virtualY);
         }
         s_virtualActive = virtualCursor;
+
+#ifndef CLAWZ_HOST // there: clawz.page "typing:1"
+        State::gameTyping = Game::LocalPlayer() && !UiTree::PauseScreenOpen(); // any screen in a world but the pause one
+#endif
 
         for (const Event& e : events)
         {

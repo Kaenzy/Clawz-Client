@@ -22,12 +22,15 @@ namespace Off
 
     // Vtable slots
     constexpr int kGetLocalPlayer = 31;       // ClientInstance: resolves the WeakEntityRef to the LocalPlayer
+    constexpr int kOptionsKeyboards = 0x1AA0;    // Options: vector<shared_ptr<KeyboardRemappingLayout>>, [1] = full keyboard gameplay (getter near 0x21164C0)
     constexpr int kItemUseDuration = 0x93;    // Player: ItemInUseComponent::mDuration, ticks of use left
     constexpr int kItemMaxDamage = 0x24;      // Item::getMaxDamage
     constexpr int kGetRuntimeActorList = 0x145, kGetHitResult = 0x14F; // Level
     constexpr int kBlockOutline = 8;          // BlockType::getOutline
     constexpr int kUiDrawText = 5, kUiDrawImage = 7, kUiDrawNineslice = 8, kUiScissor = 20; // MinecraftUIRenderContext
 
+    // ScreenView -> its ScreenController; ClientInstanceScreenController (HUD, chat...) -> its ClientInstanceScreenModel (shared_ptr)
+    constexpr uintptr_t kViewController = 0x40, kControllerModel = 0xD48;
     // ClientInstance and what hangs off it
     constexpr uintptr_t kMinecraftGame = 0x1A8, kMinecraft = 0x1B0, kPacketSender = 0x1D0, kGuiData = 0x650;
     constexpr uintptr_t kRenderer = 0x12006060, kRendererDepth = 0x48, kRendererDsvHeap = 0x10; // bgfx RendererContextD3D12*; the swap chain's depth image, the depth views (postReset)

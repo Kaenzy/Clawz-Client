@@ -5,6 +5,8 @@
 #include "skinmodel.h"
 #include "paths.h"
 #include "ui.h"
+#include "servertext.h"
+#include "skinwear.h"
 #include "gameinput.h"
 #include "world.h"
 #include "platform.h"
@@ -31,6 +33,7 @@ void SwingDebugHold(); // modules/player/hand.cpp
 #include "depth12.h"
 #include "world11.h"
 #include "blur.h"
+#include "gamekeys.h"
 #include "camera.h"
 
 namespace Theme
@@ -410,6 +413,11 @@ namespace Menu
         if (!strcmp(name, "fps")) return Log("fps: %.1f", State::fps.load());
         if (!strncmp(name, "turntest", 8)) return Camera::DebugTurnFor(4.0, name[8] == ':' ? float(atof(name + 9)) : 90.f); // "turntest:<degrees per second>"
         if (!strncmp(name, "particle:", 9)) return WeatherDebugParticle(int(strtol(name + 9, nullptr, 16))); // "particle:<hex type>": Weather Changer drops this one instead (0 = off)
+        if (!strcmp(name, "skintest")) return SkinWear::WearDefault(); // own world only; "skintest:0" = the own skin again
+        if (!strcmp(name, "skintest:view")) return SkinWear::TestView();
+        if (!strcmp(name, "skintest:who")) return SkinWear::LogOwn();
+        if (!strcmp(name, "skintest:login")) return SkinWear::DumpLogin();
+        if (!strcmp(name, "skintest:0")) return SkinWear::Restore();
         if (!strncmp(name, "tablist:", 8)) return TabListDebugShow(name[8] == '1'); // "tablist:1" shows the Tab List as if Tab were held
         if (!strcmp(name, "items")) // inventory, held item and armor of the local player
         {
@@ -487,6 +495,7 @@ namespace Menu
             if (vk > 0 && vk < 256) State::keyDown[vk] = name[3] == 'd';
             return;
         }
+        if (!strncmp(name, "gamekeys:", 9)) return GameKeys::DebugLayout(name + 9);
         if (!strncmp(name, "turn:", 5))
         {
             float p = 0.f, y = 0.f;
@@ -499,7 +508,7 @@ namespace Menu
         {
             const UINT vk = UINT(atoi(strchr(name, ':') + 1));
             const LPARAM scan = LPARAM(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)) << 16;
-            if (name[0] != 'r') PostMessageW(Platform::Window(), WM_KEYDOWN, vk, 1 | scan);
+            if (name[0] != 'r') PostMessageW(Platform::Window(), WM_KEYDOWN, vk, 1 | scan | (vk < 256 && State::keyDown[vk] ? 1LL << 30 : 0)); // held already: a repeat, like Windows'
             if (name[0] != 'h') PostMessageW(Platform::Window(), WM_KEYUP, vk, 1 | scan | (3LL << 30));
             return;
         }
@@ -605,6 +614,10 @@ namespace Menu
             return;
         }
         if (!strncmp(name, "walk:", 5)) return void(Movement::debugWalk = name[5] == '1');
+        if (!strncmp(name, "say:", 4)) return ServerText::Say(name + 4);
+        if (!strncmp(name, "menukey:", 8)) return void(State::menuKey = atoi(name + 8));
+        if (!strcmp(name, "cursor")) return void(State::gameCursorVisible = true);
+        if (!strncmp(name, "typing:", 7)) return void(State::gameTyping = name[7] == '1'); // test host: a screen with a text field
         if (!strcmp(name, "inworld")) // in the background the game never captures the mouse: what only works in the world (Zoom, crosshair) does until it asks again
             return void(State::gameCursorVisible = false);
         if (!strncmp(name, "nopause:", 8)) return Platform::SetNoPause(name[8] == '1');

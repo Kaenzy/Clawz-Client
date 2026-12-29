@@ -469,7 +469,8 @@ namespace Game
             if (Read(node + 0x10, p.uuid))
             {
                 p.name = ReadString(entry + 0x18);
-                p.skinImpl = 0, p.skinData = 0;
+                p.skinImpl = 0, p.skinData = 0, p.skinRef = entry + kEntrySkin, p.actorId = 0;
+                Read(entry, p.actorId);
                 if (Read(entry + kEntrySkin, p.skinImpl) && p.skinImpl) Read(p.skinImpl + kSkinData, p.skinData);
                 if (!p.name.empty()) ++n;
             }

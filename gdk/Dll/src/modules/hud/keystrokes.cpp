@@ -1,7 +1,9 @@
-// Keystrokes: WASD, space and mouse buttons (+ CPS) as you press them; styles, shape and colors;
+// Keystrokes: the movement keys set in Minecraft (or chosen here), space and mouse buttons (+ CPS) as you press them; styles, shape and colors;
 // the preview types on its own.
 #include "common.h"
 #include "clicks.h"
+#include "form.h"
+#include "gamekeys.h"
 
 namespace
 {
@@ -11,7 +13,7 @@ namespace
     class Keystrokes : public Module
     {
     public:
-        Keystrokes() : Module("Keystrokes", "Shows WASD, Space and mouse buttons as you press them", Category::Hud)
+        Keystrokes() : Module("Keystrokes", "Shows your movement keys and mouse buttons as you press them", Category::Hud)
         {
             hud = true;
             settings.push_back(Setting::MakeChoice("Style", 0, {"Filled", "Outline", "Minimal"}));
@@ -25,8 +27,11 @@ namespace
             settings.push_back(Setting::MakeToggle("Show mouse buttons", true));
             settings.push_back(Setting::MakeToggle("Show space bar", true));
             settings.push_back(Setting::MakeToggle("Show CPS on mouse buttons", true));
-            settings.push_back(Setting::MakeToggle("Show sneak and sprint", false).Desc("Shift and Ctrl, below the space bar"));
-            settings.push_back(Setting::MakeChoice("Letters", 0, {"W A S D", "Arrows"}).In("LOOK"));
+            settings.push_back(Setting::MakeToggle("Show sneak and sprint", false).Desc("Below the space bar"));
+            settings.push_back(Setting::MakeChoice("Keys", 0, {"Minecraft's", "My own"}).In("KEYS").Descs({"Follows your keys in Minecraft's settings", "Choose the keys to show"}));
+            const std::pair<const char*, int> keys[] = {{"Forward", 'W'}, {"Left", 'A'}, {"Back", 'S'}, {"Right", 'D'}, {"Jump", VK_SPACE}, {"Sneak", VK_LSHIFT}, {"Sprint", VK_LCONTROL}};
+            for (const auto& [name, vk] : keys) settings.push_back(Setting::MakeKey(name, vk).In("KEYS").Under(kOwnKeys, 1).Shown());
+            settings.push_back(Setting::MakeChoice("Letters", 0, {"Keys", "Arrows"}).In("LOOK"));
             settings.push_back(Setting::MakeChoice("Space bar", 0, {"Word", "Line"}).In("LOOK"));
             settings.push_back(Setting::MakeColor("Key color", Theme::kHudBg, true).In("LOOK"));
             settings.push_back(Setting::MakeColor("Text color", Theme::kText).In("LOOK"));
@@ -39,7 +44,7 @@ namespace
         }
         enum
         {
-            kStyle, kPressMode, kColor, kBackground, kShrink, kRadius, kSize, kGap, kMouse, kSpace, kCps, kMods, kLetters, kSpaceStyle, kKeyColor,
+            kStyle, kPressMode, kColor, kBackground, kShrink, kRadius, kSize, kGap, kMouse, kSpace, kCps, kMods, kOwnKeys, kFirstKey, kLetters = kFirstKey + GameKeys::kCount, kSpaceStyle, kKeyColor,
             kTextColor, kPressedText, kBorder, kBorderColor, kShadow, kFade, kTextSize, kKeys = 9
         };
 
@@ -48,9 +53,8 @@ namespace
 
         ImVec2 OnHud(ImDrawList* dl, ImVec2 pos, bool) override
         {
-            bool down[kKeys] = {State::keyDown['W'], State::keyDown['A'], State::keyDown['S'], State::keyDown['D'],
-                                  State::mouseDown[0], State::mouseDown[1], State::keyDown[VK_SPACE],
-                                  State::keyDown[VK_SHIFT] || State::keyDown[VK_LSHIFT], State::keyDown[VK_CONTROL] || State::keyDown[VK_LCONTROL]};
+            using namespace GameKeys;
+            bool down[kKeys] = {Down(kForward), Down(kLeft), Down(kBack), Down(kRight), State::mouseDown[0], State::mouseDown[1], Down(kJump), Down(kSneak), Down(kSprint)};
             if (!InWorldInput()) std::fill(std::begin(down), std::end(down), false); // typing in the chat moves nobody
             return Draw(dl, pos, down, Input::Cps(0), Input::Cps(1), m_anim);
         }
@@ -83,6 +87,52 @@ namespace
     private:
         float m_anim[kKeys] = {}, m_previewAnim[kKeys] = {}, m_time = 0.f;
 
+        GameKeys::Keys KeysOf(GameKeys::Action a) const
+        {
+            if (settings[kOwnKeys].choice == 1) return {{settings[kFirstKey + a].key}};
+            return GameKeys::Get(a);
+        }
+        bool Down(GameKeys::Action a) const
+        {
+            const auto held = [](int vk) -> bool {
+                switch (vk) // Minecraft doesn't tell left and right apart
+                {
+                case 0: return false;
+                case VK_LBUTTON: return State::mouseDown[0];
+                case VK_RBUTTON: return State::mouseDown[1];
+                case VK_SHIFT: return State::keyDown[VK_SHIFT] || State::keyDown[VK_LSHIFT] || State::keyDown[VK_RSHIFT];
+                case VK_CONTROL: return State::keyDown[VK_CONTROL] || State::keyDown[VK_LCONTROL] || State::keyDown[VK_RCONTROL];
+                case VK_MENU: return State::keyDown[VK_MENU] || State::keyDown[VK_LMENU] || State::keyDown[VK_RMENU];
+                }
+                return vk > 0 && vk < 256 && State::keyDown[vk];
+            };
+            for (const int vk : KeysOf(a).vk)
+                if (held(vk)) return true;
+            return false;
+        }
+        // Short enough for a key: "W", "SHIFT", "M4".
+        static std::string Label(int vk)
+        {
+            switch (vk)
+            {
+            case 0: return "-";
+            case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT: return "SHIFT";
+            case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL: return "CTRL";
+            case VK_MENU: case VK_LMENU: case VK_RMENU: return "ALT";
+            case VK_SPACE: return "SPACE";
+            case VK_CAPITAL: return "CAPS";
+            case VK_LBUTTON: return "LMB";
+            case VK_RBUTTON: return "RMB";
+            case VK_MBUTTON: return "MMB";
+            case VK_XBUTTON1: return "M4";
+            case VK_XBUTTON2: return "M5";
+            }
+            std::string s = Theme::KeyText(vk);
+            for (char& c : s)
+                if (c >= 'a' && c <= 'z') c -= 32;
+            return s;
+        }
+
         float KeySize() const { return std::round(settings[kSize].value); }
         float SpaceHeight() const { return std::round(KeySize() * 0.65f); }
         ImVec2 Size() const
@@ -95,7 +145,7 @@ namespace
             return {k * 3 + gap * 2, h};
         }
 
-        // down: W A S D LMB RMB Space.
+        // down: forward, left, back, right, LMB, RMB, jump, sneak, sprint.
         ImVec2 Draw(ImDrawList* dl, ImVec2 pos, const bool* down, int cpsL, int cpsR, float* anim) const
         {
             const float k = KeySize(), gap = std::round(settings[kGap].value), x0 = pos.x, total = k * 3 + gap * 2;
@@ -107,6 +157,10 @@ namespace
                 DrawCentered(dl, f, size, c, col, s);
             };
             const int style = settings[kStyle].choice;
+            int vks[kKeys] = {};
+            std::string names[kKeys];
+            for (const auto [idx, action] : {std::pair{0, GameKeys::kForward}, {1, GameKeys::kLeft}, {2, GameKeys::kBack}, {3, GameKeys::kRight}, {6, GameKeys::kJump}, {7, GameKeys::kSneak}, {8, GameKeys::kSprint}})
+                vks[idx] = KeysOf(action).vk[0], names[idx] = Label(vks[idx]);
             const float bg = settings[kBackground].value;
             auto key = [&](int idx, float x, float yy, float w, float h, const char* label, const char* sub = nullptr) {
                 anim[idx] = Approach(anim[idx], down[idx] ? 1.f : 0.f, settings[kFade].value);
@@ -143,8 +197,8 @@ namespace
                     break;
                 }
                 const float cx = x + w * 0.5f, cy = yy + h * 0.5f;
-                const int arrow = settings[kLetters].choice == 1 && idx < 4 ? idx : -1;
-                if (arrow >= 0) // W up, A left, S down, D right
+                const int arrow = vks[idx] == VK_UP ? 0 : vks[idx] == VK_LEFT ? 1 : vks[idx] == VK_DOWN ? 2 : vks[idx] == VK_RIGHT ? 3 : settings[kLetters].choice == 1 && idx < 4 ? idx : -1;
+                if (arrow >= 0) // up, left, down, right
                 {
                     const float r = 6.f * ts;
                     static const float kAngle[4] = {-kPi * 0.5f, kPi, kPi * 0.5f, 0.f};
@@ -157,10 +211,15 @@ namespace
                     if (shadow) dl->AddTriangleFilled(v[0] + ImVec2{1, 1}, v[1] + ImVec2{1, 1}, v[2] + ImVec2{1, 1}, IM_COL32(0, 0, 0, 170));
                     dl->AddTriangleFilled(v[0], v[1], v[2], text);
                 }
-                else if (idx == 6 && settings[kSpaceStyle].choice == 1)
+                else if (vks[idx] == VK_SPACE && settings[kSpaceStyle].choice == 1)
                     dl->AddRectFilled({cx - w * 0.2f, cy - 1.5f * fs}, {cx + w * 0.2f, cy + 1.5f * fs}, text, 1.5f * fs);
                 else if (!sub)
-                    word(Theme::Semi(), (idx >= 7 ? 12.f : 15.f) * ts, {cx, cy}, text, label);
+                {
+                    float size = (idx >= 7 ? 12.f : 15.f) * ts;
+                    const float width = Theme::Semi()->CalcTextSizeA(size, FLT_MAX, 0.f, label).x, room = w - 8.f * fs;
+                    if (width > room) size *= room / width; // a long name on a small key
+                    word(Theme::Semi(), size, {cx, cy}, text, label);
+                }
                 else
                 {
                     // Label and CPS line share the key: centred as a pair.
@@ -170,11 +229,11 @@ namespace
             };
 
             float yy = pos.y;
-            key(0, x0 + k + gap, yy, k, k, "W");
+            key(0, x0 + k + gap, yy, k, k, names[0].c_str());
             yy += k + gap;
-            key(1, x0, yy, k, k, "A");
-            key(2, x0 + k + gap, yy, k, k, "S");
-            key(3, x0 + (k + gap) * 2, yy, k, k, "D");
+            key(1, x0, yy, k, k, names[1].c_str());
+            key(2, x0 + k + gap, yy, k, k, names[2].c_str());
+            key(3, x0 + (k + gap) * 2, yy, k, k, names[3].c_str());
             yy += k + gap;
             if (settings[kMouse].on)
             {
@@ -192,14 +251,14 @@ namespace
             }
             if (settings[kSpace].on)
             {
-                key(6, x0, yy, total, SpaceHeight(), "SPACE");
+                key(6, x0, yy, total, SpaceHeight(), names[6].c_str());
                 yy += SpaceHeight() + gap;
             }
             if (settings[kMods].on)
             {
                 const float w = (total - gap) * 0.5f;
-                key(7, x0, yy, w, SpaceHeight(), "SHIFT");
-                key(8, x0 + w + gap, yy, w, SpaceHeight(), "CTRL");
+                key(7, x0, yy, w, SpaceHeight(), names[7].c_str());
+                key(8, x0 + w + gap, yy, w, SpaceHeight(), names[8].c_str());
                 yy += SpaceHeight() + gap;
             }
             return {total, yy - gap - pos.y};

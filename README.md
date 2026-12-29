@@ -32,7 +32,7 @@ Needs the [.NET Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.
 
 **HUD** · keystrokes, CPS, FPS, ping, armor, item counter, tab list, custom crosshair<br>
 **Render** · motion blur, fullbright, stretched resolution, fog, hit color<br>
-**Player** · zoom, freelook, FOV, viewmodel, swing, smooth camera<br>
+**Player** · zoom, freelook, FOV, viewmodel, swing, smooth camera, skin stealer, text hotkeys<br>
 **World** · waypoints, hitboxes, time and weather changer, block overlay<br>
 **1.1.5 only** · Java shader packs, custom skies, in-game resource packs
 

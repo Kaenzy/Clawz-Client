@@ -13,6 +13,8 @@ namespace GameOptions
     constexpr int kDamageBobbing = 0x27; // gfx_damagebobbing, float 0..1 (hurt camera tilt)
     constexpr int kFovToggle = 0x1B2;    // gfx_field_of_view_toggle, bool: "FOV can be altered by gameplay"
 
+    constexpr int kFullKeyboard = 0x187; // ctrl_fullkeyboardgameplay, bool: the second keyboard layout is used
+
     void Capture(void* options); // from any Options getter hook
     void* Object();
     // Address of an option's value (+0x18 of the effective option), nullptr when unknown.

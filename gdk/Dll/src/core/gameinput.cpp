@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <utility>
 
 namespace
 {
@@ -73,6 +74,7 @@ namespace
     bool s_hooked = false;
     bool s_focused = true;     // the game's window is in front ..
     uint64_t s_focusSince = 0; // .. since then: the game may read older readings only now
+    uint32_t s_keys = 0;       // middle and side buttons down, as reported to the keybinds
     int s_elsewhere = 0;       // presses in other windows, not counted (debug)
 
     void** Vt(void* object) { return *static_cast<void***>(object); }
@@ -165,6 +167,21 @@ namespace
             static bool logged = false;
             if (!logged) logged = true, Log("gameinput: first click");
         }
+        // Middle and side buttons are keys (GameInputMouseMiddleButton 4, Button4 8, Button5 16).
+        uint32_t real = 0;
+        for (int i = 0; i < s_deviceCount; ++i) real |= s_devices[i].last.buttons;
+        for (const auto [bit, vk] : {std::pair{4u, VK_MBUTTON}, {8u, VK_XBUTTON1}, {16u, VK_XBUTTON2}})
+        {
+            if ((all ^ s_keys) & bit)
+            {
+                s_keys ^= bit;
+                Input::MouseKey(vk, all & bit, true);
+#ifdef CLAWZ_DEV
+                Log("gameinput: mouse key %d %s", vk, all & bit ? "down" : "up");
+#endif
+            }
+            else if (!(real & bit) && !away && !s_menu && !State::gameCursorVisible) State::keyDown[vk] = false; // pressed on a screen, released here
+        }
     }
 
     bool STDMETHODCALLTYPE hkGetMouseState(void* self, MouseState* out)
@@ -183,9 +200,9 @@ namespace
         {
             // Scroll-to-zoom: the notches go to State::zoomWheel (WHEEL_DELTA units) and the game's
             // wheel stays put, so the hotbar doesn't scroll while zooming.
+            const int64_t delta = d.lastTs ? out->wheelY - d.lastWheel : 0; // a new device: its counter may be anywhere
             if (State::zoomScroll && !s_menu && s_focused && ts > s_focusSince)
             {
-                const int64_t delta = out->wheelY - d.lastWheel;
                 if (delta)
                 {
                     static bool logged = false;
@@ -226,6 +243,7 @@ namespace
         {
             for (int i = 0; i < s_deviceCount; ++i) s_devices[i].buttons = 0, s_devices[i].ignored = s_devices[i].last.buttons;
             for (auto& down : State::mouseDown) down = false;
+            s_keys = 0; // State::ReleaseKeys has let go of them
         }
     }
 
@@ -294,6 +312,16 @@ namespace GameInputHooks
         read(1);
         const bool held = !State::mouseDown[0] && Input::Cps(0) == left;
         read(0);
+        // Side buttons as keys: down while held, both mice as one; not on a screen, not held into the world.
+        const auto side = [] { return bool(State::keyDown[VK_XBUTTON1]); };
+        read(8);
+        bool keys = side();
+        read(0), keys = keys && !side();
+        State::gameCursorVisible = true, read(8), keys = keys && !side();
+        State::gameCursorVisible = false, read(8), keys = keys && !side();
+        read(0), read(8), keys = keys && side();
+        read(0);
+        Log("test: mouse keys %d", int(keys));
         State::gameCursorVisible = cursor;
         Log("test: chat: quiet %d, held click ignored %d", int(screen), int(held));
         Log("test: other window: %d left, %d right (8 and 5 expected), released %d, quiet %d, counts again %d", left, right, int(released), int(quiet), int(again));
@@ -332,6 +360,8 @@ namespace GameInputHooks
         s_hooked = ok;
         return ok;
     }
+
+    bool Reading() { return s_hooked; }
 
     void OnFocus(bool focused)
     {

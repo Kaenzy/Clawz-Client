@@ -67,6 +67,8 @@ namespace Game
         uint64_t uuid[2];
         std::string name;    // may carry § codes / ranks
         uintptr_t skinImpl;  // SerializedSkinRef impl (game/skinmodel.h), 0 = none
+        uintptr_t skinRef;   // where the entry keeps the SerializedSkinRef
+        int64_t actorId;     // ActorUniqueID
         uintptr_t skinData;  // its pixel buffer: changes when the skin does
     };
     int PlayerList(ListedPlayer* out, int max);

@@ -539,11 +539,12 @@ std::shared_ptr<const SkinModel> SkinModel::Classic(bool slim, bool legacy)
 
 namespace Game
 {
-    uintptr_t LocalSkin()
+    uintptr_t PlayerSkin(uintptr_t player)
     {
         uintptr_t ref = 0, impl = 0;
-        return LocalPlayer() && Read(LocalPlayer() + Off::kSkin, ref) && ref && Read(ref, impl) ? impl : 0;
+        return player && Read(player + Off::kSkin, ref) && ref && Read(ref, impl) ? impl : 0;
     }
+    uintptr_t LocalSkin() { return PlayerSkin(LocalPlayer()); }
 
     std::string SkinKey(uintptr_t impl)
     {
@@ -562,7 +563,7 @@ namespace Game
         if (!impl || !Read(impl + kImageWidth, w) || !Read(impl + kImageHeight, h) || !Read(impl + kImageData, data) || !data) return false;
         if (w < 16 || h < 16 || w > 2048 || h > 2048) return false;
         out.id = ReadString(impl + kId);
-        out.width = w, out.height = h;
+        out.width = out.textureWidth = w, out.height = out.textureHeight = h;
         if (!ReadPixels(data, w, h, out.rgba)) return false;
 
         const std::string patch = ReadString(impl + kResourcePatch);
@@ -576,6 +577,15 @@ namespace Game
         if (out.model) AddAnimated(impl, json, patch, slim, out);
         if (!out.model) out.model = SkinModel::Classic(slim, h * 2 == w);
         return true;
+    }
+
+    std::string JsonText(uintptr_t value)
+    {
+        Json json;
+        std::string text;
+        int budget = 400000;
+        if (ReadJson(value, json, 0, budget)) Write(json, text);
+        return text;
     }
 
     void DumpSkin(uintptr_t impl, const std::wstring& path)

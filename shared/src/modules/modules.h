@@ -22,6 +22,12 @@ struct Setting
     uint32_t color = 0xFFFFFFFF;       // Color (IM_COL32 layout)
     bool alpha = false;                // Color: picker offers opacity
     int key = 0;                       // Key (virtual-key code, 0 = none)
+    bool shownKey = false;             // Key: one of the game's keys to show, not a keybind of ours
+    Setting& Shown()
+    {
+        shownKey = true;
+        return *this;
+    }
 
     // Shown only when another setting (index in the same module) is active: a toggle that is on,
     // or a choice equal to parentChoice. Drawn indented under it.
@@ -150,6 +156,7 @@ public:
 
     virtual void OnEnable() {}
     virtual void OnDisable() {}
+    virtual void OnKey(int /*vk*/) {}             // a key went down in the world, while enabled (no repeats, never while typing)
     virtual void OnFrame() {}                     // every frame while enabled
     // Draw the HUD element at `pos` and return its size. `preview` = HUD editor is open: show sample
     // content when there is no live data (e.g. not in a world).
@@ -171,6 +178,14 @@ public:
     virtual const char* PreviewHint(int /*option*/) { return nullptr; } // small text right of the title
     virtual bool PreviewBackground() const { return true; } // offer the dock's background swatches (false: the preview fills its box)
     virtual void OnPreview(ImDrawList* /*dl*/, ImVec2 /*a*/, ImVec2 /*b*/, int /*option*/, const PreviewInput& /*in*/) {}
+
+    // Keys the module keeps itself, not in a Setting: for the Keybinds window and the "used twice" warning.
+    struct ExtraKey
+    {
+        int* key;
+        const char* what;
+    };
+    virtual void ExtraKeys(std::vector<ExtraKey>& /*out*/) {}
 
     // Extra saved state beyond the settings (written as "x:key=value" lines in the module's section).
     virtual void WriteExtra(std::string& /*out*/) {}

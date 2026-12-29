@@ -126,6 +126,8 @@ namespace Modules
     {
         // Keybinds only act in-world: not while typing in chat, in inventories or on pause screens.
         if (State::gameCursorVisible) return;
+        for (Module* m : All())
+            if (m->enabled) m->OnKey(vk);
         for (Module* m : s_modules)
             if (m->key == vk && m->available && !m->holdKey) // hold keys are read by the module itself
             {

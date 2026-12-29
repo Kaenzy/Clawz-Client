@@ -10,5 +10,8 @@ namespace ServerText
     bool Install(Listener listener); // false = the game code wasn't found
     // Sends "/command" the way the chat screen does when it is typed; queued, sent from the client's level tick.
     void Command(const std::string& command);
+    // Text Hotkeys: a chat message, or a command when it starts with "/". Same queue.
+    bool InstallSay(); // false = the game code wasn't found
+    void Say(const std::string& text);
     void Tick(); // the client's level tick
 }

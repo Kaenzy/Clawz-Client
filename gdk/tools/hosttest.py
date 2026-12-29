@@ -5,6 +5,9 @@
   python gdk/tools/hosttest.py <version> resolution            the resolution changes while the menu is open: picture, cursor, dragging, new swap chain
   python gdk/tools/hosttest.py <version> waypoints [shots dir] the waypoint editor: add by coordinates, rename, delete, by mouse and keyboard
   python gdk/tools/hosttest.py <version> discord               the Discord status, against a pipe of its own
+  python gdk/tools/hosttest.py <version> menukey               the menu key does not open the menu while typing in the game
+  python gdk/tools/hosttest.py <version> skins [<dir>]         Skin Stealer: its list (made up players), wearing, taking off, the saved files
+  python gdk/tools/hosttest.py <version> texthotkeys [<dir>]   Text Hotkeys: its editor, its file, what the keys send
   python gdk/tools/hosttest.py <version> unlock                Unlock FPS replaces the swap chain: picture, resizes, the game's next chain, unload
   python gdk/tools/hosttest.py <version> d3d11 <any of these except blur>   the same in a D3D11 game whose Windows has a broken d3d12.dll
   python gdk/tools/hosttest.py <version> d3d11 picture         there: our drawing leaves the game's picture alone, motion blur, unload
@@ -302,8 +305,196 @@ def clicks():
     print(other, "| chat and inventory quiet:", chat)
     ok = "clicks 8 left, 6 right" in line and "down 0 0" in line and "8 left, 5 right" in other and \
          "released 1, quiet 1, counts again 1" in other and chat and not code
+    side = "test: mouse keys 1" in host.log()
+    print("side buttons as keys:", "OK" if side else "WRONG")
     print(line, "OK" if ok else "WRONG")
-    return not (ok and keys)
+    return not (ok and keys and side)
+
+
+def menukey():
+    """The menu key opens the menu in the world, but not while it may be typed into the game; it closes it everywhere."""
+    host, bad = Host(), 0
+
+    def press(what, vk, opens):
+        nonlocal bad
+        before = host.log().count("menu: ")
+        host.page(f"press:{vk}", 0.5)
+        lines = [l for l in host.log().splitlines() if "menu: " in l][before:]
+        got = lines[-1].endswith("open") if lines else False
+        ok = got == opens
+        if got:  # the same key closes it again, wherever it is
+            host.page(f"press:{vk}", 0.5)
+            ok = ok and host.log().rstrip().count("menu: closed") > 0 and [l for l in host.log().splitlines() if "menu: " in l][-1].endswith("closed")
+        bad += not ok
+        print(f"{'ok ' if ok else 'BAD'} {what:34} {'opens' if got else 'stays closed'}", flush=True)
+    host.page("close", 0.5)
+    host.page("menukey:75", 0.2)
+    press("K, title or pause screen", 75, False)
+    host.page("typing:1", 0.2), press("K, chat", 75, False)
+    host.page("inworld", 0.2), press("K, in the world", 75, True)
+    host.page("menukey:161", 0.2), host.page("cursor", 0.2)
+    press("Right Shift, chat", 161, False)
+    host.page("typing:0", 0.2), press("Right Shift, title or pause", 161, True)
+    host.page("inworld", 0.2), press("Right Shift, in the world", 161, True)
+    code = host.close()
+    print(f"exit {code}; {'ALL OK' if not bad and not code else str(bad) + ' BAD'}")
+    return bad or code
+
+
+def mousekeys(out=None):
+    """Keybinds on the middle and side buttons: choosing them in the menu, what they do in the world, the menu key."""
+    host, bad = Host(), 0
+    mouse = window_mouse(host)
+
+    def click(x, y, wait=0.35):
+        mouse(0x200, x, y), mouse(0x200, x, y), mouse(0x201, x, y), mouse(0x202, x, y)
+        time.sleep(wait)
+
+    def button(n):  # 3 = middle, 4 and 5 = side
+        down, up, wp = (0x207, 0x208, 0) if n == 3 else (0x20B, 0x20C, (n - 3) << 16)
+        mouse(down, 900, 500, wp), mouse(up, 900, 500, wp)
+        time.sleep(0.4)
+
+    def check(name, got, want):
+        nonlocal bad
+        bad += got != want
+        print(f"{'ok ' if got == want else 'BAD'} {name:26} {got}", flush=True)
+        if out:
+            host.shot(os.path.join(out, f"mousekeys-{name.replace(' ', '-')}.png"))
+    if out:
+        os.makedirs(out, exist_ok=True)
+    saved = lambda: host.text("clawz-messages.txt").split("\n")[:-1]
+    said = lambda: re.findall(r'say "(.*)"', host.log())
+    menus = lambda: re.findall(r"menu: (open|closed)", host.log())
+    host.page("Text Hotkeys", 0.8)
+    for text, press in (("three", lambda: button(3)), ("four", lambda: button(4)), ("five", lambda: button(5))):
+        click(1352, 300), host.page(f"type:{text}", 0.3), click(1352, 345), press(), click(1421, 376)
+    check("bound", saved(), ["4|three", "5|four", "6|five"])
+    host.page("close", 0.5)
+    button(4), check("on a screen", said(), [])
+    host.page("inworld", 0.3)
+    button(3), button(4), button(5), check("buttons", said(), ["three", "four", "five"])
+    seen = len(menus())
+    host.page("menukey:6", 0.2), button(5), check("menu key opens", menus()[seen:], ["open"])
+    button(5), check("menu key closes", menus()[seen:], ["open", "closed"])
+    code = host.close()
+    bad += code != 0
+    print(f"exit {code}; {'ALL OK' if not bad else str(bad) + ' BAD'}")
+    return bad
+
+
+def keystrokes(out=None):
+    """Keystrokes follows the movement keys in Minecraft's memory (AZERTY, mouse, changed, restored) or the user's own."""
+    def options(full=0, **keys):
+        names = dict(forward=87, left=65, back=83, right=68, jump=32, sneak=16, sprint=17)
+        host.page(f"gamekeys:{full};attack=-99;" + ";".join(f"{n}={keys.get(n, v)}" for n, v in names.items()), 0.5)
+    host, bad = Host(), 0
+    host.page("set:Keystrokes/Show sneak and sprint=1"), host.page("set:Keystrokes/Enabled=1", 0.6), host.page("inworld", 0.4)
+    options(forward=90, left=81, sprint="20,-95")
+
+    def lights(vk):  # is a key of the HUD in the pressed color (accent) while the key is held?
+        host.page(f"keydown:{vk}", 0.6)
+        a = host.shot()[55:260, 5:150].astype(int)
+        host.page(f"keyup:{vk}", 0.4)
+        return bool(((a[..., 2] - a[..., 1] > 60) & (a[..., 0] > 100)).sum() > 300)
+
+    def check(name, keys):
+        nonlocal bad
+        got = {k: lights(k) for k in keys}
+        bad += got != keys
+        print(f"{'ok ' if got == keys else 'BAD'} {name:20} {got}", flush=True)
+        if out:
+            os.makedirs(out, exist_ok=True)
+            host.shot(os.path.join(out, f"keystrokes-{name.replace(' ', '-')}.png"))
+    check("azerty", {90: True, 81: True, 83: True, 68: True, 32: True, 160: True, 20: True, 5: True, 87: False, 65: False})
+    options()
+    check("restored", {87: True, 65: True, 90: False, 20: False})
+    options(full=1, forward=38, left=37, back=40, right=39, jump="0")
+    check("changed, full layout", {38: True, 37: True, 90: False, 32: False})
+    host.page("set:Keystrokes/Keys=1"), host.page("set:Keystrokes/Forward=73", 0.4)
+    check("my own", {73: True, 65: True, 38: False})
+    if out:
+        host.page("close", 0.3), host.page("Keystrokes", 0.8), host.shot(os.path.join(out, "keystrokes-page.png"))
+        host.page("scroll:700", 0.8), host.shot(os.path.join(out, "keystrokes-page2.png"))
+    code = host.close()
+    bad += code != 0
+    print(f"exit {code}; {'ALL OK' if not bad else str(bad) + ' BAD'}")
+    return bad
+
+
+def texthotkeys(out=None):
+    """Text Hotkeys: add two, edit, delete with clicks and typing; the saved file; what the keys send in the world and while typing."""
+    host, bad = Host(), 0
+    mouse = window_mouse(host)
+
+    def click(x, y, wait=0.35):
+        mouse(0x200, x, y), mouse(0x200, x, y), mouse(0x201, x, y), mouse(0x202, x, y)
+        time.sleep(wait)
+
+    def check(name, got, want):
+        nonlocal bad
+        bad += got != want
+        print(f"{'ok ' if got == want else 'BAD'} {name:26} {got}", flush=True)
+        if out:
+            host.shot(os.path.join(out, f"texthotkeys-{name.replace(' ', '-')}.png"))
+    saved = lambda: host.text("clawz-messages.txt").split("\n")[:-1]
+    said = lambda: re.findall(r'say "(.*)"', host.log())
+    if out:
+        os.makedirs(out, exist_ok=True)
+    x, add, key, button, row = 1352, 300, 345, (1421, 376), 367
+    host.page("Text Hotkeys", 0.8)
+    click(x, add), click(*button), check("empty", saved(), [])
+    host.page("type:gg wp", 0.3), click(x, key), host.page("press:71", 0.3), click(*button), check("added", saved(), ["71|gg wp"])
+    click(x, add), host.page("type:/hub", 0.3), host.page("press:13", 0.3), check("without a key", saved(), ["71|gg wp", "0|/hub"])
+    click(1444, row + 52), click(x, 459), host.page("press:72", 0.3), check("key while editing", saved(), ["71|gg wp", "0|/hub"])
+    click(1421, 490), check("edited", saved(), ["71|gg wp", "72|/hub"])
+    host.page("close", 0.4)
+    host.page("press:71", 0.3), check("in the chat", said(), [])
+    host.page("inworld", 0.2), host.page("press:71", 0.3), host.page("press:72", 0.3), check("in the world", said(), ["gg wp", "/hub"])
+    host.page("hold:71", 0.2), host.page("hold:71", 0.2), host.page("release:71", 0.2), check("held", said(), ["gg wp", "/hub", "gg wp"])
+    host.page("set:Text Hotkeys/Enabled=0", 0.2), host.page("press:71", 0.3), check("switched off", len(said()), 3)
+    host.page("Text Hotkeys", 0.6), click(1473, row), check("deleted", saved(), ["72|/hub"])
+    code = host.close()
+    bad += code != 0
+    print(f"exit {code}; {'ALL OK' if not bad else str(bad) + ' BAD'}")
+    return bad
+
+
+def skins(out=None):
+    """Skin Stealer with the twelve made up players of the host build: wear one, take it off, save, save all; the PNG files."""
+    from PIL import Image
+    host, bad = Host(), 0
+    mouse = window_mouse(host)
+    folder = os.path.join(os.path.dirname(host.dir), "Skins")
+
+    def click(x, y, wait=0.4):
+        mouse(0x200, x, y), mouse(0x200, x, y), mouse(0x201, x, y), mouse(0x202, x, y)
+        time.sleep(wait)
+
+    def check(name, got, want):
+        nonlocal bad
+        bad += got != want
+        print(f"{'ok ' if got == want else 'BAD'} {name:16} {got}", flush=True)
+        if out:
+            host.shot(os.path.join(out, f"skins-{name.replace(' ', '-')}.png"))
+    said = lambda: re.findall(r'skinwear: (wear ".*"|own skin)', host.log())
+    files = lambda: sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+    if out:
+        os.makedirs(out, exist_ok=True)
+    host.page("Skin Stealer", 1.6)  # four skins are read per poll
+    check("list", said(), [])
+    click(1300, 505), check("wear", said(), ['wear "[VIP] A/B:c"'])
+    click(1426, 360), check("take off", said()[1:], ["own skin"])
+    click(1470, 508), check("save", files(), ["[VIP] A_B_c.png"])
+    click(1352, 397), check("save all", len(files()), 13)  # 12 pictures and the model of the 3D one
+    odd = [f for f in files() if f.startswith("Con")]
+    check("reserved name", odd, ["Con_.png"])
+    sizes = [Image.open(os.path.join(folder, f"Player {n}.png")) for n in (3, 5)]
+    check("pictures", [(i.size, i.mode, i.getpixel((5, 0))) for i in sizes], [((64, 32), "RGBA", (20, 0, 60, 255)), ((64, 64), "RGBA", (20, 0, 100, 255))])
+    code = host.close()
+    bad += code != 0
+    print(f"exit {code}; {'ALL OK' if not bad else str(bad) + ' BAD'}")
+    return bad
 
 
 def window_mouse(host):
@@ -323,8 +514,8 @@ def window_mouse(host):
     user.EnumWindows(each, 0)
     window = found[0]
 
-    def mouse(msg, x, y):
-        user.PostMessageW(wintypes.HWND(window), msg, 0, (int(y) & 0xFFFF) << 16 | int(x) & 0xFFFF)
+    def mouse(msg, x, y, wp=0):
+        user.PostMessageW(wintypes.HWND(window), msg, wintypes.WPARAM(wp), (int(y) & 0xFFFF) << 16 | int(x) & 0xFFFF)
         time.sleep(0.06)
 
     return mouse
@@ -701,6 +892,16 @@ if __name__ == "__main__":
         sys.exit(resolution())
     if sys.argv[1] == "waypoints":
         sys.exit(waypoints(sys.argv[2] if len(sys.argv) > 2 else None))
+    if sys.argv[1] == "skins":
+        sys.exit(skins(*sys.argv[2:]))
+    if sys.argv[1] == "texthotkeys":
+        sys.exit(texthotkeys(*sys.argv[2:]))
+    if sys.argv[1] == "keystrokes":
+        sys.exit(keystrokes(*sys.argv[2:]))
+    if sys.argv[1] == "mousekeys":
+        sys.exit(mousekeys(*sys.argv[2:]))
+    if sys.argv[1] == "menukey":
+        sys.exit(menukey())
     if sys.argv[1] == "discord":
         sys.exit(discord())
     if sys.argv[1] == "unlock":

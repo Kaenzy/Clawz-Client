@@ -22,7 +22,10 @@ namespace Ui
             {
                 out.push_back({&m->key, m, m->holdKey ? (m->keyHint ? m->keyHint : "Hold to use") : "Turns it on and off", m->name});
                 for (Setting& s : m->settings)
-                    if (s.type == Setting::Type::Key) out.push_back({&s.key, m, s.Title(), m->name});
+                    if (s.type == Setting::Type::Key && !s.shownKey) out.push_back({&s.key, m, s.Title(), m->name});
+                std::vector<Module::ExtraKey> extra;
+                m->ExtraKeys(extra);
+                for (const Module::ExtraKey& k : extra) out.push_back({k.key, m, k.what, m->name});
             }
             return out;
         }
@@ -37,6 +40,9 @@ namespace Ui
     {
         static std::string name;
         if (!vk) return nullptr;
+        for (Module* m : Modules::All())
+            for (const Setting& s : m->settings)
+                if (&s.key == self && s.shownKey) return nullptr;
         for (const Bind& b : AllBinds())
             if (b.key != self && (b.key ? *b.key : State::menuKey.load()) == vk)
             {

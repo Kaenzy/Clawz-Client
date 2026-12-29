@@ -35,7 +35,7 @@ EXPECT = {
     "LightBuildImage": "?buildImage@BaseLightTextureImageBuilder@@", "LightBuildImageSplit": "?buildImageSplit@BaseLightTextureImageBuilder@@",
     "BobHurt": "?bobHurt@LevelRendererPlayer@@",
     "HandleText": "?handle@ClientNetworkHandler@@UEAAXAEBVNetworkIdentifier@@AEBVTextPacket@@", "HandleTitle": "?handle@ClientNetworkHandler@@UEAAXAEBVNetworkIdentifier@@AEBVSetTitlePacket@@",
-    "HandleChangeDimension": "?handle@LegacyClientNetworkHandler@@UEAAXAEBVNetworkIdentifier@@AEBVChangeDimensionPacket@@", "TypedCommand": None, "OffhandPush": None,
+    "HandleChangeDimension": "?handle@LegacyClientNetworkHandler@@UEAAXAEBVNetworkIdentifier@@AEBVChangeDimensionPacket@@", "TypedCommand": None, "PlayerSkinPacketCtor": "??0PlayerSkinPacket@@QEAA@XZ", "HandlePlayerSkin": "?handle@LegacyClientNetworkHandler@@UEAAXAEBVNetworkIdentifier@@AEBVPlayerSkinPacket@@", "PlayerUpdateSkin": "?updateSkin@Player@@", "FillPersonaJson": "?_fillPersonaJson@BaseConnectionRequest@@", "OffhandPush": None,
 }
 
 def find(pattern, rel):
@@ -66,7 +66,7 @@ ItemStackBase 8 mItem|ItemStackBase 18 mBlock|ItemStackBase 20 mAuxValue|ItemSta
 ActorEquipmentComponent 8 mArmor|Block 68 mBlockType|HitResult 18 mType|HitResult 1c mFacing|Dimension 1a0 mId|Dimension 1e8 mWeather
 LevelRendererPlayer 42c mCurrentDistanceFog|LevelRendererPlayer 10f0 mOutlineSelectionMaterial
 LevelRendererPlayer f18 mRenderingParameters|PlayerRenderingParameters 40 mProjection|LevelRendererPlayer 660 mCameraTargetPos|LevelRendererPlayer 654 mCameraPos|ScreenContext 30 currentShaderColor|ScreenContext b8 tessellator
-Tessellator 1cc mPostTransformOffset|Minecraft e0 mSimTimer|Timer 8 mAlpha|ScreenView 50 mVisualTree|PlayerListEntry 18 mName|PlayerListEntry 80 mSkin
+Tessellator 1cc mPostTransformOffset|Minecraft e0 mSimTimer|Timer 8 mAlpha|ScreenView 50 mVisualTree|ScreenView 40 mController|ClientInstanceScreenController d48 mClientInstanceScreenModel|PlayerListEntry 18 mName|PlayerListEntry 80 mSkin
 SerializedSkinImpl a0 mSkinImage|Level 4d8 mPlayerListManager|IVanillaCameraAPI::DamageBobParameters 8 mDamageCountdownRemaining
 MinecraftCamera::CameraDirectLookComponent 0 mYaw|MinecraftCamera::CameraDirectLookComponent 4 mPitch
 MinecraftCamera::CameraOrbitComponent 24 mCurrentSpherical|MinecraftCamera::CameraOrbitComponent 30 mIdealSpherical

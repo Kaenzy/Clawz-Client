@@ -53,6 +53,8 @@ Module* CreateNoHurtCam();
 Module* CreateViewmodel();
 Module* CreateNoAutoOffhand();
 Module* CreateSwing();
+Module* CreateTextHotkeys();
+Module* CreateSkinStealer();
 Module* CreateHiveUtils();
 Module* CreateHiveStats();
 
@@ -97,6 +99,8 @@ std::vector<Module*> CreateAllModules()
         CreateUnlockFps(),
         CreatePauseFpsLimit(),
         CreateNoAutoOffhand(),
+        CreateTextHotkeys(),
+        CreateSkinStealer(),
         CreateHiveUtils(),
          })
         all.push_back(m);
@@ -123,7 +127,7 @@ std::vector<Module*> CreateAllModules()
         {"Time Changer", 0xE823}, {"Weather Changer", 0xE9E9}, {"Hitboxes", 0xE9A6}, {"Block Overlay", 0xE8B2},
         {"Break Progress", 0xEC7A}, {"Item Physics", 0xE7B8}, {"Waypoints", 0xE707},
         // Misc
-        {"Anti-AFK", 0xEC32}, {"Entity Smoothing", 0xE895}, {"Unlock FPS", 0xEC4A}, {"Pause FPS Limit", 0xE769}, {"No Auto Offhand", 0xE8DE}, {"Hive Utils", 0xE72C},
+        {"Anti-AFK", 0xEC32}, {"Entity Smoothing", 0xE895}, {"Unlock FPS", 0xEC4A}, {"Pause FPS Limit", 0xE769}, {"No Auto Offhand", 0xE8DE}, {"Text Hotkeys", 0xE8BD}, {"Skin Stealer", 0xE77B}, {"Hive Utils", 0xE72C},
     };
     for (Module* m : all)
         for (const auto& [name, icon] : kIcons)

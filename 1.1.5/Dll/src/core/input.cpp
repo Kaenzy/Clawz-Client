@@ -182,7 +182,7 @@ namespace
             if (!repeat) Push({Ev::Bind, vk});
             return true;
         }
-        if (!repeat && vk == State::menuKey && !State::textInput)
+        if (!repeat && vk == State::menuKey && !State::textInput && State::MenuKeyWorks())
         {
             Push({Ev::Toggle});
             return true;
@@ -500,7 +500,7 @@ namespace Menu
             else
             {
                 bool down = (GetAsyncKeyState(State::menuKey) & 0x8000) != 0;
-                if (down && !s_pollWasDown && !State::textInput) toggle();
+                if (down && !s_pollWasDown && !State::textInput && State::MenuKeyWorks()) toggle();
                 s_pollWasDown = down;
             }
         }

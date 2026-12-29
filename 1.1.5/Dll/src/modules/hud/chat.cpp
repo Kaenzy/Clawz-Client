@@ -403,6 +403,7 @@ namespace
     {
         void* r = oCtor(self, a, b, c);
         s_chatScreen = self;
+        State::gameTyping = true;
         return r;
     }
     using DtorFn = void(__fastcall*)(void*);
@@ -410,7 +411,7 @@ namespace
     void __fastcall hkDtor(void* self)
     {
         void* expected = self;
-        s_chatScreen.compare_exchange_strong(expected, nullptr);
+        if (s_chatScreen.compare_exchange_strong(expected, nullptr)) State::gameTyping = false;
         oDtor(self);
     }
 

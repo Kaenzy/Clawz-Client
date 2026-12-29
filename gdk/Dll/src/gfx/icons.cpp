@@ -105,16 +105,19 @@ namespace
         return ok;
     }
 
+    bool Wic()
+    {
+        if (s_wic) return true;
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED); // harmless if the thread already has COM
+        return SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&s_wic)));
+    }
+
     // fit = 0: only images up to 256 px; otherwise larger images are scaled down to fit that size.
     bool LoadPng(const std::wstring& path, std::vector<uint8_t>& rgba, UINT& w, UINT& h, UINT fit = 0)
     {
         std::vector<uint8_t> bytes;
         if (!ReadPackFile(path, bytes)) return false;
-        if (!s_wic)
-        {
-            CoInitializeEx(nullptr, COINIT_MULTITHREADED); // harmless if the thread already has COM
-            if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&s_wic)))) return false;
-        }
+        if (!Wic()) return false;
         IWICStream* stream = nullptr;
         IWICBitmapDecoder* decoder = nullptr;
         IWICBitmapFrameDecode* frame = nullptr;
@@ -281,6 +284,27 @@ namespace Icons
         ID3D11ShaderResourceView* srv = Upload(std::vector<uint8_t>(rgba, rgba + size_t(w) * h * 4), w, h);
         s_cache[key] = srv;
         return Id(srv);
+    }
+
+    bool SavePng(const std::wstring& path, const uint8_t* rgba, unsigned w, unsigned h)
+    {
+        if (!Wic()) return false;
+        std::vector<uint8_t> bgra(rgba, rgba + size_t(w) * h * 4); // PNG files are written from BGRA
+        for (size_t i = 0; i < bgra.size(); i += 4) std::swap(bgra[i], bgra[i + 2]);
+        IWICStream* stream = nullptr;
+        IWICBitmapEncoder* encoder = nullptr;
+        IWICBitmapFrameEncode* frame = nullptr;
+        WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+        const bool ok = SUCCEEDED(s_wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) &&
+                        SUCCEEDED(s_wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) &&
+                        SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache)) && SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) &&
+                        SUCCEEDED(frame->Initialize(nullptr)) && SUCCEEDED(frame->SetSize(w, h)) && SUCCEEDED(frame->SetPixelFormat(&format)) &&
+                        format == GUID_WICPixelFormat32bppBGRA && SUCCEEDED(frame->WritePixels(h, w * 4, static_cast<UINT>(bgra.size()), bgra.data())) &&
+                        SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
+        if (frame) frame->Release();
+        if (encoder) encoder->Release();
+        if (stream) stream->Release();
+        return ok;
     }
 
     void Forget(const char* key)

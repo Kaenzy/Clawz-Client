@@ -130,6 +130,9 @@ namespace Ui
         }
         switch (vk)
         {
+        case VK_MBUTTON: snprintf(out, len, "Middle Mouse"); return;
+        case VK_XBUTTON1: snprintf(out, len, "Mouse 4"); return;
+        case VK_XBUTTON2: snprintf(out, len, "Mouse 5"); return;
         case VK_RSHIFT: snprintf(out, len, "Right Shift"); return;
         case VK_LSHIFT: snprintf(out, len, "Left Shift"); return;
         case VK_RCONTROL: snprintf(out, len, "Right Ctrl"); return;
@@ -140,8 +143,11 @@ namespace Ui
         case VK_HOME: snprintf(out, len, "Home"); return;
         case VK_END: snprintf(out, len, "End"); return;
         }
-        LONG scan = MapVirtualKeyA(vk, MAPVK_VK_TO_VSC) << 16;
-        if (!GetKeyNameTextA(scan, out, len)) snprintf(out, len, "Key %d", vk);
+        // In the keyboard's language; keys like the arrows are "extended", without that they are the numpad's.
+        const UINT code = vk == VK_NUMLOCK ? 0xE045 : MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
+        wchar_t name[48];
+        const int n = code ? GetKeyNameTextW(static_cast<LONG>((code & 0xFF) << 16 | (code >> 8 ? 1u << 24 : 0)), name, 48) : 0;
+        if (!n || !WideCharToMultiByte(CP_UTF8, 0, name, -1, out, len, nullptr, nullptr)) snprintf(out, len, "Key %d", vk);
     }
 
     // Word-wrapped lines of `text` within `width` (ImGui's wrap rule), up to maxLines (0 = all).

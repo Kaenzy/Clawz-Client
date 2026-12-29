@@ -38,14 +38,17 @@ namespace Game
     {
         std::string id, geometry;  // skin id, name of its geometry
         std::string rgba;
-        unsigned width = 0, height = 0;
+        unsigned width = 0, height = 0;               // of rgba, with a Character Creator skin's face below the texture
+        unsigned textureWidth = 0, textureHeight = 0; // of the skin's own texture (rgba's top left)
         std::shared_ptr<const SkinModel> model; // never null when read
         bool custom = false;                    // its own geometry
     };
     // Reads a skin (SerializedSkinImpl). The pointers are only read, every read is guarded.
     bool ReadSkin(uintptr_t impl, SkinImage& out);
+    uintptr_t PlayerSkin(uintptr_t player); // impl of a player's skin, 0 = none
     uintptr_t LocalSkin(); // impl of the local player's skin, 0 = none
     // Cheap identity of a skin (id, texture buffer): changes when the player gets another one.
     std::string SkinKey(uintptr_t impl);
+    std::string JsonText(uintptr_t value); // a Json::Value of the game as text
     void DumpSkin(uintptr_t impl, const std::wstring& path); // the geometry as JSON text (dev builds)
 }

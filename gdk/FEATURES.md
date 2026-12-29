@@ -9,7 +9,7 @@ Everything is free: no account, key or activation, and the client itself needs n
 | Movement | Toggle Sneak, Toggle Sprint, Auto Sprint |
 | Player | Zoom, Freelook, FOV Changer, Static FOV, Smooth Camera, China Hat, Jump Circles, No Hurt Cam, Viewmodel (each hand on its own, or locked together), Swing |
 | World | Time Changer, Weather Changer, Hitboxes, Waypoints, Block Overlay, Break Progress, Item Physics |
-| Misc | Entity Smoothing, Unlock FPS, Pause FPS Limit (on by default; only while nobody is at the game), No Auto Offhand, Anti-AFK, Hive Utils |
+| Misc | Entity Smoothing, Unlock FPS, Pause FPS Limit (on by default; only while nobody is at the game), No Auto Offhand, Anti-AFK, Text Hotkeys (messages and commands on keys), Skin Stealer (wear another player's whole skin, or save it), Hive Utils |
 
 Also in: HUD editor, saved configs, keybinds, themes, menu size and layout, live previews, Discord status (switch in the launcher's settings).
 
@@ -26,6 +26,7 @@ Code: `gdk\Dll\src\modules\hud\hudstyle.*` (a new element derives from `StyledHu
 
 ## Different from 1.1.5
 - Ping / packet loss: read from the game's connection objects, NetherNet and RakNet. The average is our own: the game's one sinks to 0 on NetherNet.
+- Keystrokes shows the movement keys set in Minecraft (ZQSD, arrows, mouse buttons), or keys chosen in its settings.
 - Clicks (CPS Counter, Keystrokes, crosshair): from the GameInput readings the game polls, not from window messages.
 - Weather Changer: Clear, Rain, Thunderstorm, Snow (the game's own, in every biome that has rain) or Unchanged, and "Falling": the game's own cherry petals, autumn leaves or pale oak leaves, under the open sky only. Distance = how far around the player; the area ahead is full right away while running.
 - Motion Blur runs on the finished world before the game draws its UI on it, so the UI can't be blurred ("Keep HUD sharp"; off = the finished frame, HUD included, Trails smear it too). Extra style "Natural" (like the Java mod Natural Motion Blur: the hand stays sharp, in F5 players, mobs and items too). Name tags stay readable in every style except Trails (blends whole frames); no "Only in-world", "Smooth sampling" and "Accurate perspective" switches: always on (user: too complicated).

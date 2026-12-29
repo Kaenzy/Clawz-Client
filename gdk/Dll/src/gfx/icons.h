@@ -24,6 +24,7 @@ namespace Icons
     ImTextureID File(const char* key, const std::wstring& pathNoExt);
     // Texture from RGBA pixels kept under `key` (replaces the previous one with that key).
     ImTextureID FromPixels(const char* key, const uint8_t* rgba, unsigned w, unsigned h);
+    bool SavePng(const std::wstring& path, const uint8_t* rgba, unsigned w, unsigned h);
     void Forget(const char* key); // release a FromPixels texture (after the frame that last drew it)
 
     void PixelArt(ImDrawList* dl); // following images: nearest-neighbour sampling

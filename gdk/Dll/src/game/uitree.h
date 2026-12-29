@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 #include "uidraw.h"
@@ -40,6 +41,7 @@ namespace UiTree
     float HudStretch();             // how much wider the HUD is drawn than laid out now (1 = not stretched)
     void WaitHudRestored();         // unload, after SetHudAspect(0): until the game's HUD has its own size back (300 ms at most)
 
+    std::shared_ptr<void> HudModel(); // the HUD's ClientInstanceScreenModel; null outside a world. Any thread.
     void* RenderContext();          // MinecraftUIRenderContext of the last screen render (vt 7 drawImage), render thread
     std::string Name(uintptr_t control);
     bool Children(uintptr_t control, std::vector<uintptr_t>& out);

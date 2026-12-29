@@ -169,6 +169,21 @@ namespace Sigs
     // typed command (ChatScreenController::_sendChatMessage). No name in the PDB.
     inline constexpr Def TypedCommand{"typed chat command",
         "55 41 57 41 56 41 54 56 57 53 48 81 EC 80 01 00 00 48 8D AC 24 80 00 00 00 48 C7 85 F8 00 00 00 FE FF FF FF 48 89 CE 48 8B 02 48 85 C0 0F 84 ? ? ? ? 80 38 00"};
+    // ChatMessageRestrictions ClientInstanceScreenModel::sendChatMessage(this, const std::string&): the same for a message
+    inline constexpr Def SendChatMessage{"ClientInstanceScreenModel::sendChatMessage",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 28 03 00 00 48 8D AC 24 80 00 00 00 48 C7 85 A0 02 00 00 FE FF FF FF 48 89 95 88 02 00 00 48 89 CE 48 8B 41 48 48 85 C0"};
+    // PlayerSkinPacket::PlayerSkinPacket(this), 0x98 bytes: what the game sends when you change your skin
+    inline constexpr Def PlayerSkinPacketCtor{"PlayerSkinPacket::PlayerSkinPacket",
+        "55 56 57 53 48 81 EC 98 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 10 FE FF FF FF 48 89 CE 0F 57 C0 0F 29 45 F0 0F 29 45 E0"};
+    // void LegacyClientNetworkHandler::handle(this, const NetworkIdentifier&, const PlayerSkinPacket&)
+    inline constexpr Def HandlePlayerSkin{"LegacyClientNetworkHandler::handle(PlayerSkinPacket)",
+        "41 57 41 56 41 55 41 54 56 57 53 48 83 EC 40 48 8B 81 D8 02 00 00"};
+    // void Player::updateSkin(this, const SerializedSkinRef&, int clientSubId)
+    inline constexpr Def PlayerUpdateSkin{"Player::updateSkin",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 18 01 00 00 48 8D AC 24 80 00 00 00 0F 29 B5 80 00 00 00 48 C7 45 78 FE FF FF FF 44 89 C3"};
+    // void BaseConnectionRequest::_fillPersonaJson(Json::Value& out, const ConnectionSkinInfo&): the skin in the login
+    inline constexpr Def FillPersonaJson{"BaseConnectionRequest::_fillPersonaJson",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC F8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 70 FE FF FF FF 49 89 D6 48 89 CB 48 8B 12"};
     // void Tessellator::begin(tess, int, int primitive, int count, bool), color, vertex(tess, x, y, z)
     inline constexpr Def TessellatorBegin{"Tessellator::begin",
         "56 57 55 53 48 83 EC 38 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 30 80 B9 A0 02 00 00 00 0F 85"};
