@@ -152,6 +152,9 @@ namespace Sigs
     // Publisher<void(const Option&)>::publish(publisher = Option::Impl, option): what IntOption::set calls after a change.
     inline constexpr Def OptionChanged{"option value changed publish",
         "55 41 56 56 57 53 48 81 EC 80 02 00 00 48 8D AC 24 80 00 00 00 0F 29 B5 F0 01 00 00 48 C7 85 E8 01 00 00 FE FF FF FF 48 89 D6 C6 85 C0 01 00 00 00 0F 57 C0 0F 29 45 A0 0F 29 45 B0 48 8D 55 A0 E8 ? ? ? ? 84 C0 74 1E"};
+    // void Options::save(this): writes options.txt when it is marked as changed (IntOption::set's save callback only does that)
+    inline constexpr Def OptionsSave{"Options::save",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 18 02 00 00 48 8D AC 24 80 00 00 00 0F 29 B5 80 01 00 00 48 C7 85 78 01 00 00 FE FF FF FF 80 B9 12 1A 00 00 01 0F 85 ? ? ? ? 48 89 CE 83 B9 14 1A 00 00 00"};
     // void ClientNetworkHandler::handle(this, const NetworkIdentifier&, const TextPacket&): a chat line from the server
     inline constexpr Def HandleText{"ClientNetworkHandler::handle(TextPacket)",
         "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 78 01 00 00 48 8D AC 24 80 00 00 00 48 C7 85 F0 00 00 00 FE FF FF FF 41 0F B6 80 E8 00 00 00"};

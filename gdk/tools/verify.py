@@ -104,6 +104,9 @@ check(len(ids) > 500 and not wrong, f"{len(ids)} option ids in facts/optionids.t
 for name, i in (("GAMMA", "kGamma"), ("THIRD_PERSON", "kPerspective"), ("HIDE_HAND", "kHideHand"), ("FIELD_OF_VIEW", "kFov"), ("DAMAGE_BOBBING", "kDamageBobbing"), ("FIELD_OF_VIEW_TOGGLE", "kFovToggle")):
     used = int(re.search(i + r" = (0x[0-9A-F]+|\d+)", read(SRC, "game/options.h"))[1], 0)
     check(ids[name] == used, f"option {name} = {used:#x}")
+# IntOption::set and the others: after the listeners, the save callback (+8 -> it) is called with a bool that is false
+saves = re.findall(rb"\x48\x8B[\x46\x47\x43]\x08\x48\x8B\x88(....)\x48\x85\xC9\x74.\xC6\x44\x24.\x00\x48\x8B\x01\x48\x8B\x40\x10", code, re.S)
+check(len(saves) > 20 and set(saves) == {struct.pack("<I", off["kOptionSave"])}, f"kOptionSave {off['kOptionSave']:#x} in {len(saves)} option setters {[s.hex() for s in set(saves)]}")
 around = code[reset[0] - 0x800:reset[0] + 0x400] if reset else b""
 check(b"\x48\x8D\xBE" + struct.pack("<I", off["kRendererFrames"]) in around and b"\x48\x83\xC3\x68" in around, f"kRendererFrames {off['kRendererFrames']:#x}, 0x68 each, in postReset")
 check(b"\x48\x8B\x4E" + bytes([off["kRendererDsvHeap"]]) in around, "kRendererDsvHeap in postReset")

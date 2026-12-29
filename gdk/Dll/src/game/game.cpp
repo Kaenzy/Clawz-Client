@@ -42,7 +42,7 @@ namespace
 
     using FrameFn = uintptr_t (*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
     FrameFn oClientFrame;
-    std::atomic<void (*)()> s_gameThread[4];
+    std::atomic<void (*)()> s_gameThread[6];
     uintptr_t hkClientFrame(uintptr_t self, uintptr_t a, uintptr_t b, uintptr_t c)
     {
         s_clientInstance = self - kFrameThis; // captures it

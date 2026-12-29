@@ -1,6 +1,7 @@
 // Game options access (see options.h).
 #include "options.h"
 #include "game.h"
+#include "offsets.h"
 #include "sigs.h"
 #include "menu.h"
 #include <atomic>
@@ -42,6 +43,12 @@ namespace
         static const auto fn = reinterpret_cast<NotifyFn>(Sigs::Resolve(Sigs::OptionChanged));
         return fn;
     }
+    using SaveFn = void(__fastcall*)(void*);
+    SaveFn SaveFunction()
+    {
+        static const auto fn = reinterpret_cast<SaveFn>(Sigs::Resolve(Sigs::OptionsSave));
+        return fn;
+    }
 }
 
 namespace GameOptions
@@ -65,6 +72,54 @@ namespace GameOptions
             return false;
         }
         return true;
+    }
+
+    // The end of the game's own setters (IntOption::set(value, save)): a std::function<void(bool)>, called with false, that
+    // marks options.txt as changed. Not every option has one.
+    static bool MarkChanged(int id)
+    {
+        void* v = Value(id);
+        uintptr_t impl = 0, callback = 0, vt = 0, call = 0;
+        if (!v || !Game::Read(reinterpret_cast<uintptr_t>(v) - 0x18 + 8, impl) || !impl || !Game::Read(impl + Off::kOptionSave, callback) || !callback) return false;
+        if (!Game::Read(callback, vt) || !Game::Read(vt + 0x10, call) || !call) return false;
+        __try
+        {
+            bool argument = false;
+            reinterpret_cast<void(__fastcall*)(uintptr_t, bool*)>(call)(callback, &argument);
+        }
+        __except (1)
+        {
+            return false;
+        }
+        return true;
+    }
+
+    // The game would write the file at some later point, or never when it is closed before.
+    static bool WriteFile()
+    {
+        const SaveFn save = SaveFunction();
+        if (!save) return false;
+        __try
+        {
+            save(s_options);
+        }
+        __except (1)
+        {
+            return false;
+        }
+        return true;
+    }
+
+    void SaveGivenBack()
+    {
+        bool changed = false;
+        for (const int id : PlayerOptions::TakeGivenBack())
+        {
+            const bool marked = MarkChanged(id);
+            changed |= marked;
+            Log("options: %x is the player's own again, marked %d", id, int(marked));
+        }
+        if (changed) Log("options: save %s", WriteFile() ? "ok" : "FAILED");
     }
 
     void Capture(void* options) { s_options = options; }

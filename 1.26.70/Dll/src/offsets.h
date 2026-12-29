@@ -80,6 +80,9 @@ namespace Off
 
     constexpr size_t kCameraComponentSize = 0x128;
 
+    // Option: its implementation (+8) -> the save callback, a std::function's target (IntOption::set)
+    constexpr uintptr_t kOptionSave = 0x298;
+
     // Patches: distances from the matches in sigs.h
     constexpr int kDeathTintJump = 9;
     constexpr int kFireDropDisp = 3, kFireDropLength = 7; // mulps xmm2,[rip+{-0.5 x4}]

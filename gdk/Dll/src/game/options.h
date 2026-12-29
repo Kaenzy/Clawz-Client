@@ -5,6 +5,7 @@
 // registration function 0x20baef0: `mov edx, <id>` before the Option base constructor call 0x91b690). The Options object is captured from the Options::getGamma hook (Fullbright).
 #include <cstdint>
 #include <type_traits>
+#include "playeroptions.h"
 
 namespace GameOptions
 {
@@ -24,35 +25,41 @@ namespace GameOptions
     T* As(int id) { return static_cast<T*>(Value(id)); }
     inline bool* Bool(int id) { return Value(id) ? static_cast<bool*>(Value(id)) - 8 : nullptr; }
 
-    // Holds an option at a value while a module wants it (Apply every frame), then puts the player's own
-    // value back (Restore, from OnDisable).
+    void SaveGivenBack(); // the game's thread, every frame: has the game save what Restore gave back
+
+    // Holds an option at a value while a module wants it (Apply every frame), then puts the player's own value back
+    // (Restore, from OnDisable or every frame while off). The player's value outlives a restart: PlayerOptions.
     template <class T>
     struct Held
     {
         int id;
         T value;
-        T previous{};
-        bool saved = false;
         T* Get() const
         {
             if constexpr (std::is_same_v<T, bool>) return Bool(id);
             else return As<T>(id);
         }
+        T Own() const // the player's setting
+        {
+            int own = 0;
+            return PlayerOptions::Get(id, own) ? static_cast<T>(own) : value;
+        }
         void Apply()
         {
             T* v = Get();
             if (!v || *v == value) return;
-            if (!saved) previous = *v, saved = true;
+            PlayerOptions::Keep(id, static_cast<int>(*v)); // first: the game may save at any time
             *v = value;
             Notify(id);
         }
         void Restore()
         {
+            int own = 0;
+            if (!PlayerOptions::Get(id, own)) return;
             T* v = Get();
-            if (!v || !saved) return;
-            *v = previous;
-            saved = false;
-            Notify(id);
+            if (!v) return;
+            if (*v == value) *v = static_cast<T>(own), Notify(id); // else the player has changed it since
+            PlayerOptions::GivenBack(id);
         }
     };
 }
