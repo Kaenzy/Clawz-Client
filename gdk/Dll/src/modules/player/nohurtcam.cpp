@@ -1,5 +1,5 @@
-// No Hurt Cam: the view doesn't tilt when you take damage. 26.51 tilts it in two places (names from the
-// game's PDB), so both are handled:
+// No Hurt Cam: the view doesn't tilt when you take damage. 26.51 tilts it in two places,
+// so both are handled:
 // - The world camera asks VanillaCameraAPI::tryGetDamageBobParameters(this, optional<DamageBobParameters>*
 //   out, WeakRef<EntityContext>, float partial) every frame. DamageBobParameters: frames since death +0,
 //   hit direction +4, hurt countdown +8, strength +0xC; the optional's has-value byte is at +0x10. The

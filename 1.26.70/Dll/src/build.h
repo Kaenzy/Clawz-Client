@@ -1,6 +1,6 @@
 #pragma once
 // The one game build this client knows: Minecraft Bedrock 1.26.70.3 (GDK, x64). Offsets differ between
-// builds, so everything else is refused. The exe's CodeView record ("RSDS" + GUID of its PDB) identifies the
+// builds, so everything else is refused. The exe's CodeView record ("RSDS" + GUID) identifies the
 // build exactly.
 #include <cstdint>
 #include <cstring>

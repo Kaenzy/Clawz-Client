@@ -33,7 +33,7 @@ namespace
         printf("%s %s\n", ok ? "ok    " : "FAILED", what);
     }
 
-    // Components as in the PDB, registered under the game's hashes.
+    // Components as in the game, registered under the game's hashes.
     struct OrbitComponent : IEntityComponent
     {
         static constexpr uint32_t type_hash = 0x2F0FC33F;

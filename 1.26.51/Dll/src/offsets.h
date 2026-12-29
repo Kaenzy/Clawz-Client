@@ -1,5 +1,5 @@
 #pragma once
-// Offsets, vtable slots and addresses of Minecraft Bedrock 1.26.51.1, checked against the game's PDB by 1.26.51\tools\verify.py.
+// Offsets, vtable slots and addresses of Minecraft Bedrock 1.26.51.1.
 // Everything gdk\Dll\src reads that can move between versions is here (code signatures: sigs.h, exact build: build.h).
 #include <cstddef>
 #include <cstdint>

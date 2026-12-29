@@ -145,12 +145,12 @@ namespace Sigs
     inline constexpr Def BobHurt{"LevelRendererPlayer::bobHurt",
         "56 57 55 53 48 81 EC C8 00 00 00 44 0F 29 8C 24 B0 00 00 00 44 0F 29 84 24 A0 00 00 00 0F 29 BC 24 90 00 00 00 0F 29 B4 24 80 00 00 00 0F 28 F2 48 89 D6 48 89 CB"};
     // Camera system that turns the player to where the active camera looks, once per frame (self): the cameras'
-    // EntityRegistry* at self +0x10. Calls _updatePlayer. (No name in the PDB.)
+    // EntityRegistry* at self +0x10. Calls _updatePlayer.
     inline constexpr Def UpdatePlayerFromCameraTick{"UpdatePlayerFromCameraSystem tick",
         "56 57 48 83 EC 38 48 89 CE 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 30 80 B9 88 00 00 00 00 75 08 48 89 F1"};
     // void (EntityContext* camera entity, CameraComponent*, UpdatePlayerFromCameraComponent*, const Vec3* direction):
     // points a camera along a direction (orbit angles, direct-look angles, orientation). The game calls it with
-    // the player's view vector when a camera becomes active. (No name in the PDB.)
+    // the player's view vector when a camera becomes active.
     inline constexpr Def CameraSetDirection{"camera set direction",
         "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 98 00 00 00 44 0F 29 94 24 80 00 00 00 44 0F 29 4C 24 70 44 0F 29 44 24 60 0F 29 7C 24 50 0F 29 74 24 40 4C 8B 51 08 8B 41 10 49 8B 5A 48 4D 8B 72 50 49 29 DE 49 C1 EE 03"};
     // Publisher<void(const Option&)>::publish(publisher = Option::Impl, option): what IntOption::set calls after a change.
@@ -166,7 +166,7 @@ namespace Sigs
     inline constexpr Def HandleChangeDimension{"LegacyClientNetworkHandler::handle(ChangeDimensionPacket)",
         "56 57 48 83 EC 28 48 8B 81 D8 02 00 00 48 85 C0 74 6A 80 38 01 75 65 4C 89 C6"};
     // bool (const std::string& "/command", NonOwnerPointer<IClientInstance> by value): what the chat screen calls for a
-    // typed command (ChatScreenController::_sendChatMessage). No name in the PDB.
+    // typed command (ChatScreenController::_sendChatMessage).
     inline constexpr Def TypedCommand{"typed chat command",
         "55 41 57 41 56 41 54 56 57 53 48 81 EC 80 01 00 00 48 8D AC 24 80 00 00 00 48 C7 85 F8 00 00 00 FE FF FF FF 48 89 CE 48 8B 02 48 85 C0 0F 84 ? ? ? ? 80 38 00"};
     // ChatMessageRestrictions ClientInstanceScreenModel::sendChatMessage(this, const std::string&): the same for a message

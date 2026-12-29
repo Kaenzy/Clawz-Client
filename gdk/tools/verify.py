@@ -1,4 +1,4 @@
-"""Checks a version's facts against its exe image alone (no PDB needed), offline: signatures (one match each), the exact
+"""Checks a version's facts against its exe image alone, offline: signatures (one match each), the exact
 build, ECS component hashes, option ids, vtables. Exit code 1 when anything is wrong. The first thing to run for a new version;
 gdk/tools/enginetest.bat then runs the game's own functions.
   python -E gdk/tools/verify.py <version> <image.bin>      (image.bin: gdk/tools/image.py)"""

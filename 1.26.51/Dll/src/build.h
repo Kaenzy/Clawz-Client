@@ -1,7 +1,7 @@
 #pragma once
 // The one game build this client knows: Minecraft Bedrock 1.26.51.1 (GDK, x64). Offsets differ between
-// builds, so everything else is refused. The exe's CodeView record ("RSDS" + GUID of its PDB) identifies the
-// build exactly; the symbols the offsets were checked against have the same GUID.
+// builds, so everything else is refused. The exe's CodeView record ("RSDS" + GUID) identifies the
+// build exactly.
 #include <cstdint>
 #include <cstring>
 #include <windows.h>

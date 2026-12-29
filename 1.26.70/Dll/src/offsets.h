@@ -1,5 +1,5 @@
 #pragma once
-// Offsets, vtable slots and addresses of Minecraft Bedrock 1.26.70.3. There is no PDB for it: found by pairing its functions with those of 1.26.71.1
+// Offsets, vtable slots and addresses of Minecraft Bedrock 1.26.70.3. Found by pairing its functions with those of 1.26.71.1
 // (RENDERING.md, last section); gdk\tools\verify.py checks what an image alone can prove.
 // Everything gdk\Dll\src reads that can move between versions is here (code signatures: sigs.h, exact build: build.h).
 #include <cstddef>
