@@ -104,12 +104,21 @@ internal static partial class Catalog
         try
         {
             Directory.CreateDirectory(client.DataDir);
-            if (Folder is string folder) File.Copy(Path.Combine(folder, Path.GetFileName(new Uri(client.Url).LocalPath)), part, overwrite: true);
-            else await DownloadAsync(client.Url, part, percent, cancel);
-            if (HashOf(part) != client.Sha256) throw new InvalidOperationException("The download was damaged. Press Play to try again.");
+            for (bool again = false; ; again = true)
+            {
+                if (Folder is string folder) File.Copy(Path.Combine(folder, Path.GetFileName(new Uri(client.Url).LocalPath)), part, overwrite: true);
+                else await DownloadAsync(client.Url, part, percent, cancel);
+                if (await HashOfDownloadAsync(part, cancel) == client.Sha256) break;
+                if (again) throw new InvalidOperationException("The download was damaged. Press Play to try again.");
+                // The list may be from before a new release: once more with the newest one.
+                try { client = (await FetchAsync()).Find(newest => newest.Game == client.Game) ?? client; }
+                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidDataException) { }
+                if (await Task.Run(() => HashOf(client.Dll), cancel) == client.Sha256) return client.Dll;
+            }
             File.Move(part, client.Dll, overwrite: true);
             return client.Dll;
         }
+        catch (Exception ex) when (IsBlocked(ex)) { throw new InvalidOperationException(Blocked, ex); }
         catch (Exception ex) when (ex is HttpRequestException or IOException || ex is OperationCanceledException && !cancel.IsCancellationRequested)
         {
             if (File.Exists(client.Dll)) return client.Dll;
@@ -119,6 +128,24 @@ internal static partial class Catalog
         {
             try { File.Delete(part); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
+    }
+
+    private const string Blocked = "Your antivirus seems to block Clawz. Allow the folder %LOCALAPPDATA%\\Clawz in it, then press Play again.";
+
+    // Access denied, gone right after the download, or Windows' own "contains a virus" (225) and "deleted because of a virus" (226).
+    private static bool IsBlocked(Exception ex) => ex is UnauthorizedAccessException || ex is FileNotFoundException && Folder == null || ex is IOException && (ex.HResult & 0xFFFF) is 225 or 226;
+
+    // A virus scanner looks at a new file first: it may hold it for a moment, or take it away.
+    private static async Task<string> HashOfDownloadAsync(string path, CancellationToken cancel)
+    {
+        for (int i = 0; i < 20; i++)
+        {
+            string hash = await Task.Run(() => HashOf(path), cancel);
+            if (hash.Length != 0) return hash;
+            if (!File.Exists(path)) break;
+            await Task.Delay(250, cancel);
+        }
+        throw new InvalidOperationException(Blocked);
     }
 
     internal static async Task DownloadAsync(string url, string path, Action<int> percent, CancellationToken cancel)
