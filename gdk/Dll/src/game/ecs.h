@@ -99,11 +99,23 @@ namespace Game
         static constexpr uint32_t type_hash = 0x4F6BA419;
         int type;
     };
+    // 0 survival, 1 creative, 2 adventure, 5 = the world's default, 6 spectator
+    struct ActorGameTypeComponent : IEntityComponent
+    {
+        static constexpr uint32_t type_hash = 0x88D3EDDF;
+        int type;
+    };
     // The entity's id for the server, the one in the player list.
     struct ActorUniqueIDComponent : IEntityComponent
     {
         static constexpr uint32_t type_hash = 0x18F957AF;
         int64_t id;
+    };
+    // The entity's number in this session: what packets about it carry.
+    struct RuntimeIDComponent : IEntityComponent
+    {
+        static constexpr uint32_t type_hash = 0xFC0DBBB5;
+        uint64_t id;
     };
     // Who a player is for the server. Its size and the UUID's place are the same in all three versions.
     struct UserEntityIdentifierComponent : IEntityComponent

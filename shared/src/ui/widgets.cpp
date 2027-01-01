@@ -408,6 +408,20 @@ namespace Ui
         return hit;
     }
 
+    int ChoiceInline(const char* id, const char* label, const std::vector<const char*>& items, int selected, float indent, float width, float choicesW)
+    {
+        constexpr float h = 30.f;
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float th = TextSize(s_fontMedium, 12.5f, "Ag").y;
+        TextEllipsis(ImGui::GetWindowDrawList(), s_fontMedium, 12.5f, {p.x + indent, std::round(p.y + (h - th) * 0.5f)}, Fade(indent > 0.f ? kT2 : kT1), label,
+                     width - indent - choicesW - 12.f);
+        ImGui::SetCursorScreenPos({p.x + width - choicesW, p.y});
+        const int hit = Segmented(id, items, selected, choicesW, 24.f);
+        ImGui::SetCursorScreenPos(p);
+        ImGui::Dummy({width, h});
+        return hit;
+    }
+
     // Several sliders of one group in a single card: "label  [-----o-----]  value" per line.
     void SliderGroupCard(Setting* const* items, int count, float width)
     {

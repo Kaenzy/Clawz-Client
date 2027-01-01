@@ -9,9 +9,50 @@
 #define CLAWZ_SWING_HAND 1    // Mob::getModifiedSwingDuration(Mob*[, hand])
 #define CLAWZ_COLOR_FLOATS 1  // Tessellator::color(tess, const Color&) or (tess, r, g, b, a)
 #define CLAWZ_STRING_VARIANT 1 // HashedString / Item name: std::string, or a variant with a string view
+#define CLAWZ_PACK_SWITCH 1    // Resource Packs: the list in Settings can be changed in a world
 
 namespace Off
 {
+    constexpr uintptr_t kPackRepository = 0x7A8, kPackRepositoryVtable = 0x1038C610;
+    constexpr uintptr_t kRefreshPacksSlot = 35, kRefreshPacks = 0x1A140F0;
+    // Its list of packs (shared_ptr pairs, ResourcePack at +0x10 -> Pack -> manifest), and PackSourceFactory with one source per pack folder.
+    constexpr uintptr_t kPackList = 0x38, kPackListStride = 0x20, kManifestId = 0x150;
+    constexpr uintptr_t kPackFactory = 0x148, kGetDirectorySourceSlot = 8, kGetDirectorySource = 0x19F2B60, kDirectorySources = 0x80;
+    constexpr uintptr_t kDirectorySourceVtable = 0x1038C370, kSourcePath = 0x30, kSourceLoaded = 0x52; // refreshPacks skips a loaded one
+    constexpr uintptr_t kLoadSavedPacks = 0x11BFED0, kPackManager = 0x230;
+    constexpr uintptr_t kPackManagerVtable = 0x1038C5C0, kMinecraftGameVtable = 0x10346FC0;
+    constexpr uintptr_t kPackDirty = 0x189;
+    // MinecraftGame terrain atlas callback, 0x12A937E..0x12A9490.
+    constexpr uintptr_t kGetPackLevel = 0x798CA40, kLevelDataSlot = 174;
+    constexpr uintptr_t kGetPackLevelData = 0x2B47810, kLevelExperiments = 0x160;
+    constexpr uintptr_t kReloadBlockTextures = 0x5FACA90, kRefreshClientTerrain = 0x12C5110;
+    constexpr uintptr_t kClearGraphicsCache = 0x798DE50, kPackRenderer = 0x1F0;
+    constexpr uintptr_t kCameraDeviceLost = 0x5D14730, kCameraDeviceLostSlot = 5;
+    // ClientBlockPipeline materials and the terrain atlas (see RENDERING.md).
+    constexpr uintptr_t kTerrainAtlas = 0x14D0, kAtlasItems = 0x18, kAtlasRows = 0x58;
+    constexpr uintptr_t kSchematics = 0x250, kMaterials = 0x58, kBlockMaterialVtable = 0x1051C900;
+    constexpr uintptr_t kBlockRegistry = 0x1B8, kRegistryType = 0x58, kBlockStates = 0x228, kTypeComponents = 0x30;
+    constexpr uintptr_t kBlockModelId = 0x13A7007C, kBlockMaterialId = 0x13A63698;
+    constexpr uintptr_t kInstanceTexture = 0x48, kInstanceMaterial = 0x70, kMaterialUVs = 0x18;
+    constexpr uintptr_t kTextureUVSize = 0x60, kTextureUVIndex = 0x5C;
+    // Global Resources: two actions, move, up, down, available.
+    constexpr uintptr_t kPackChecks[] = {0x689762B, 0x692DA7C, 0x6934A59, 0x6934EBA, 0x693509A, 0x6938525};
+    constexpr uintptr_t kPackOptionsCheck = 0x3A810B4; // PackSettingsScreenController, #has_content_tiering: after its "no subpacks" jump
+    constexpr uint8_t kPackOptionsGame[] = {0x48, 0x8B, 0x80, 0xF0, 0x0B, 0x00, 0x00}, kPackOptionsOurs[] = {0xB0, 0x01, 0xC3, 0x90, 0x90, 0x90, 0x90}; // mov rax,[rax+...] -> mov al,1; ret
+    // The game's check for errors in packs: page asks for one, PackContentItem's state (1 = checking, 2 = done), its loads.
+    constexpr uintptr_t kPackPageCheck = 0xE29, kPackItemCheck = 0x308;
+    constexpr unsigned kPackCheckLoads[] = {0x11, 0x12};
+    // ResourcePacksScreenController: tick, its two ContentViews (items: vector of shared_ptr<PackContentItem>).
+    constexpr uintptr_t kPackPageTick = 0x6893DA0, kPackViewSelected = 0xD78, kPackViewAvailable = 0xD80, kPackViewItems = 0x28;
+    // PackManagerContentSource: save(), its data (path std::string first); PackContentItem -> its source.
+    constexpr uintptr_t kPackSourceVtable = 0x103EE300, kSavePackList = 0x2DE2760, kPackSourceData = 0x38, kPackItemSource = 0x88;
+    constexpr uintptr_t kPackComposeReturn = 0x1A08AE1, kPackInvalid = 0x124A810;
+    constexpr uintptr_t kComposePacks = 0x1A08AA0; // _composeFullStack(manager)
+    // ResourceLoadManager (MinecraftGame member) and its "all tasks of this kind are done" (manager, kind).
+    constexpr uintptr_t kLoadManager = 0x6A8, kLoadsDone = 0x1B77930;
+    // LevelRenderer: list of RenderChunkCoordinators (node +0x18); its map of RenderChunkShared: build state, mesh.
+    constexpr uintptr_t kChunkCoordinators = 0x30, kChunkMap = 0x20, kChunkIdle = 0x4, kChunkMesh = 0x28;
+
     // Vtables and addresses (RVA)
     constexpr uintptr_t kClientInstanceVtable = 0x105DB3E0;
     // ClientInstance::frameUpdate, once per frame; its `this` is ClientInstance + kFrameThis (vtable of a base class).
@@ -82,6 +123,16 @@ namespace Off
 
     // Option: its implementation (+8) -> the save callback, a std::function's target (IntOption::set)
     constexpr uintptr_t kOptionSave = 0x298;
+
+    // UIAnimationComponent: its control; UIAnim: seconds played, id of the event that starts it, duration
+    constexpr uintptr_t kAnimControl = 8, kAnimPlayed = 0xC, kAnimPlayEvent = 0x20, kAnimDuration = 0x28;
+
+    constexpr uintptr_t kContainerManager = 0x5E0; // Player: the open container's ContainerManagerModel, 0 = none
+
+    // Player: how its inventory, crafting table and furnaces open (int each): 0 = not chosen yet, 1 = recipe book closed,
+    // 2 = open, 3 = the creative item list
+    constexpr uintptr_t kInventoryLayout = 0x60C, kCraftingLayout = 0x610, kFurnaceLayout = 0x61C;
+    constexpr uintptr_t kPlayerLevel = 0x200, kDefaultGameType = 0x468; // Player -> Level; Level's vtable: getDefaultGameType()
 
     // Patches: distances from the matches in sigs.h
     constexpr int kDeathTintJump = 9;

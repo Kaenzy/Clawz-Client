@@ -26,7 +26,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Injector\Client.cs;..\Injector\Injector.cs;..\Injector\LoadFailure.cs" Link="%(Filename)%(Extension)" />
-    <Resource Include="Art\Mojang-LICENSE.md;Art\clawz.ico" />
+    <Resource Include="Art\Mojang-LICENSE.md;Art\clawz.ico;Art\Christmas.jpg" />
     <Resource Include="..\assets\fonts\Geist-Regular.ttf;..\assets\fonts\Geist-SemiBold.ttf;..\assets\fonts\OFL.txt" Link="Fonts\%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

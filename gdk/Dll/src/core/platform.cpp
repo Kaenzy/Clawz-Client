@@ -38,14 +38,37 @@ namespace
     }
     std::atomic<bool> s_noPause = false; // debug (clawz.page "nopause:1"): the game never sees focus loss
 
+    std::atomic<bool> s_centerMouse = false;
+    void MouseToCenter()
+    {
+        RECT rc;
+        GetClientRect(s_hwnd, &rc);
+        POINT c{rc.right / 2, rc.bottom / 2};
+        ClientToScreen(s_hwnd, &c);
+#ifdef CLAWZ_HOST
+        Log("platform: mouse to the middle"); // never the real one
+#else
+        SetCursorPos(c.x, c.y);
+#endif
+    }
+
     BOOL WINAPI hkClipCursor(const RECT* rc)
     {
+        const bool released = s_gameClip && !rc;
         s_gameClip = rc != nullptr;
         if (rc) s_gameClipRect = *rc;
         UpdateGameCursorState();
         if (s_menuMode) return TRUE;
         if (rc && s_noPause && GetForegroundWindow() != s_hwnd) return TRUE; // the user works in another window: their mouse stays free
-        return oClipCursor(rc);
+#ifdef CLAWZ_HOST
+        const BOOL ok = TRUE;
+        const bool front = true;
+#else
+        const BOOL ok = oClipCursor(rc);
+        const bool front = GetForegroundWindow() == s_hwnd; // not when the player switches to another window
+#endif
+        if (released && s_centerMouse && front) MouseToCenter();
+        return ok;
     }
     HCURSOR WINAPI hkSetCursor(HCURSOR c)
     {
@@ -93,13 +116,7 @@ namespace
             oSetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512) /* IDC_ARROW */));
             // Start in the middle of the window, like the game's own menus.
             if (!s_gameShow || s_gameClip)
-            {
-                RECT rc;
-                GetClientRect(s_hwnd, &rc);
-                POINT c{rc.right / 2, rc.bottom / 2};
-                ClientToScreen(s_hwnd, &c);
-                SetCursorPos(c.x, c.y);
-            }
+                MouseToCenter();
         }
         else
         {
@@ -231,6 +248,14 @@ namespace Platform
     }
 
     HWND Window() { return s_hwnd; }
+    void SetCenterMouse(bool on) { s_centerMouse = on; }
+#ifdef CLAWZ_HOST
+    void TestGrab(bool grabbed)
+    {
+        const RECT spot{10, 10, 10, 10};
+        hkClipCursor(grabbed ? &spot : nullptr);
+    }
+#endif
     void SetNoPause(bool on) { s_noPause = on; }
 }
 

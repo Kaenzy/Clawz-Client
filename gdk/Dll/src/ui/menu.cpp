@@ -1,10 +1,12 @@
 // Public menu API (menu.h / theme.h): fonts and style, config, key binding, the per-frame Draw.
 // The pieces live in ui/*.cpp (namespace Ui, shared declarations in ui.h).
+#include "graphicsapi.h"
 #include <thread>
 #include "doll.h"
 #include "skinmodel.h"
 #include "paths.h"
 #include "ui.h"
+#include "hudvisibility.h"
 #include "servertext.h"
 #include "skinwear.h"
 #include "gameinput.h"
@@ -28,6 +30,7 @@ using namespace Ui;
 
 void TabListDebugShow(bool on); // modules/hud/tablist.cpp
 void WeatherDebugParticle(int type); // modules/world/weatherchanger.cpp
+void DebugReloadPacks(); // modules/render/resourcepacks.cpp
 void HotbarDebugTrace(); // modules/hud/hotbaranimations.cpp
 void SwingDebugHold(); // modules/player/hand.cpp
 #include "depth12.h"
@@ -396,6 +399,23 @@ namespace Menu
             const bool ok = Config::Import(text, imported);
             return void(Log("cfgimport -> %d (%s), clipboard %s", int(ok), imported.c_str(), clip ? "read" : "unavailable"));
         }
+        if (!strncmp(name, "hudplace:", 9)) return void(HudVisibility::pretend = atoi(name + 9)); // as if there: 0 chat, 1 inventory, 2 other screens, 3 main menu, 4 playing, -1 = really
+        if (!strncmp(name, "hudalpha:", 9)) // how visible a module's HUD element is
+        {
+            for (Module* m : Modules::All())
+                if (!strcmp(m->name, name + 9)) Log("hudalpha: %.2f", HudVisibility::Alpha(*m));
+            return;
+        }
+        if (!strncmp(name, "hudvis", 6)) // opens Settings -> HUD Visibility; "hudvis:<Module>" with it unfolded
+        {
+            s_tab = kSettingsTab, s_visibilityOpen = true, s_visibilityModule = nullptr;
+            for (Module* m : Modules::All())
+                if (name[6] == ':' && !strcmp(m->name, name + 7)) s_visibilityModule = m;
+            if (!State::open) State::open = true, Platform::RequestMenuMode(true);
+            return;
+        }
+        if (!strcmp(name, "crosshairpixels")) return CrosshairEditorDebug(); // logs the drawing and where the canvas is
+        if (!strcmp(name, "crosshairedit")) return void(s_crosshairOpen = true); // with Custom Crosshair's page open and its style "My own"
         if (!strcmp(name, "keybinds")) // opens Settings -> All keybinds
         {
             s_tab = kSettingsTab, s_keybindsOpen = true;
@@ -409,6 +429,7 @@ namespace Menu
         if (!strcmp(name, "batchlog")) return Depth12::BatchLog(40);
         if (!strcmp(name, "blurdepth")) return MotionBlur::DebugDepth();
         if (!strcmp(name, "blurstats")) return Depth12::WorldStats(), World11::Stats();
+        if (!strcmp(name, "packreload")) return DebugReloadPacks(); // reads the saved list of resource packs again
         if (!strncmp(name, "pausetest:", 10)) return void((UiTree::pretendPaused = name[10] != '0', PauseLimit::pretendInput = name[10] == '2' ? GetTickCount64() : 0)); // as if the pause screen were open; 2 = with the player at it until now
         if (!strcmp(name, "fps")) return Log("fps: %.1f", State::fps.load());
         if (!strncmp(name, "turntest", 8)) return Camera::DebugTurnFor(4.0, name[8] == ':' ? float(atof(name + 9)) : 90.f); // "turntest:<degrees per second>"
@@ -614,16 +635,21 @@ namespace Menu
             return;
         }
         if (!strncmp(name, "walk:", 5)) return void(Movement::debugWalk = name[5] == '1');
+        if (!strncmp(name, "directx:", 8)) return GraphicsApi::SetNext(atoi(name + 8)); // the choice in Settings
         if (!strncmp(name, "say:", 4)) return ServerText::Say(name + 4);
         if (!strncmp(name, "menukey:", 8)) return void(State::menuKey = atoi(name + 8));
         if (!strcmp(name, "cursor")) return void(State::gameCursorVisible = true);
         if (!strncmp(name, "typing:", 7)) return void(State::gameTyping = name[7] == '1'); // test host: a screen with a text field
         if (!strcmp(name, "inworld")) // in the background the game never captures the mouse: what only works in the world (Zoom, crosshair) does until it asks again
             return void(State::gameCursorVisible = false);
+#ifdef CLAWZ_HOST
+        if (!strncmp(name, "grab:", 5)) return Platform::TestGrab(name[5] == '1');
+#endif
         if (!strncmp(name, "nopause:", 8)) return Platform::SetNoPause(name[8] == '1');
         if (!strncmp(name, "vtcount:", 8)) return ResearchVtableCount(name + 8);
         if (!strncmp(name, "skin:", 5)) return void(Doll::debugSkin = atoi(name + 5)); // preview the skin of player n of the server's list, -1 = you
         if (!strcmp(name, "skindump")) return Game::DumpSkin(Game::LocalSkin(), Paths::DirW() + L"skin.json");
+        if (!strcmp(name, "view")) return Log("view: %d, the game's own %d", Camera::View(), Camera::Perspective());
         if (!strncmp(name, "freelook:", 9)) // "freelook:1" = Freelook held in third person, "freelook:2" = in the current view (works without focus)
         {
             Camera::forcePerspective = name[9] == '1' ? 1 : -1;

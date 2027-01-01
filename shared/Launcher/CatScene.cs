@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -8,25 +7,13 @@ using System.Windows.Shapes;
 
 namespace ClawzLauncher;
 
-public sealed class CatScene : Grid
+/// <summary>The cat between drifting squares.</summary>
+public sealed class CatScene : CatView
 {
     private readonly OrthographicCamera camera = new(new Point3D(0,.28,20), new Vector3D(0,0,-1), new Vector3D(0,1,0),18);
-    private const double RestingHeadYaw = 9;
-    private readonly AxisAngleRotation3D yaw = new(new Vector3D(0,1,0), RestingHeadYaw);
-    private readonly AxisAngleRotation3D pitch = new(new Vector3D(1,0,0), -2);
     private readonly TranslateTransform parallax = new();
     private readonly Storyboard drift = new();
-    private Point target, look;
-    private long last;
-    private bool tracking, motionEnabled = true, driftStarted;
-    private Window? host;
-    private readonly Model3DGroup world = new();
-    private string? shown;
-
-    public bool MotionEnabled
-    {
-        set { motionEnabled = value; RefreshMotion(); }
-    }
+    private bool driftStarted;
 
     public CatScene()
     {
@@ -48,36 +35,15 @@ public sealed class CatScene : Grid
         viewport.Children.Add(new ModelVisual3D { Content=world });
         Children.Add(viewport);
         SizeChanged += (_,_) => camera.Width=Math.Max(13, 9.4*ActualWidth/Math.Max(1,ActualHeight));
-        Loaded += (_,_) => {
-            host=Window.GetWindow(this);
-            if (host!=null) { host.StateChanged+=HostChanged; host.Activated+=HostChanged; host.Deactivated+=HostChanged; }
-            SystemParameters.StaticPropertyChanged+=PreferenceChanged;
-            RefreshMotion();
-        };
-        Unloaded += (_,_) => {
-            if (host!=null) { host.StateChanged-=HostChanged; host.Activated-=HostChanged; host.Deactivated-=HostChanged; }
-            SystemParameters.StaticPropertyChanged-=PreferenceChanged;
-            host=null;
-            RefreshMotion();
-        };
-        IsVisibleChanged += (_,_) => RefreshMotion();
     }
 
-    /// <summary>The black cat sits for 1.1.5, the white one for the GDK versions.</summary>
-    public void ShowCat(bool white)
+    /// <summary>Ambient, key and rim light.</summary>
+    protected override Light[] Lights(bool white)
     {
-        string art = white ? "WhiteCat" : "BlackCat";
-        if (shown == art) return;
-        shown = art;
-        // Ambient, key and rim light.
         Color[] lights = white
             ? [Color.FromRgb(150, 150, 157), Color.FromRgb(126, 123, 119), Color.FromRgb(26, 26, 36)]
             : [Color.FromRgb(159, 155, 170), Color.FromRgb(143, 141, 150), Color.FromRgb(54, 53, 72)];
-        world.Children.Clear();
-        world.Children.Add(new AmbientLight(lights[0]));
-        world.Children.Add(new DirectionalLight(lights[1], new Vector3D(.6,-1,-1.2)));
-        world.Children.Add(new DirectionalLight(lights[2], new Vector3D(-1,-.1,.3)));
-        world.Children.Add(MakeSittingCat(art));
+        return [new AmbientLight(lights[0]), new DirectionalLight(lights[1], new Vector3D(.6,-1,-1.2)), new DirectionalLight(lights[2], new Vector3D(-1,-.1,.3))];
     }
 
     private static SolidColorBrush Brush(string hex)
@@ -121,23 +87,9 @@ public sealed class CatScene : Grid
         drift.Children.Add(animation);
     }
 
-    private Model3DGroup MakeSittingCat(string file)
+    protected override void Place(Model3DGroup cat)
     {
-        var art = new ResourceDictionary {
-            Source = new Uri($"/ClawzLauncher;component/Art/{file}.xaml", UriKind.Relative)
-        };
-        var neck = (Point3D)art["Neck"];
-        var aim = new Transform3DGroup();
-        aim.Children.Add(new RotateTransform3D(pitch, neck));
-        aim.Children.Add(new RotateTransform3D(yaw, neck));
-        var head = new Model3DGroup { Transform = aim };
-        head.Children.Add((Model3DGroup)art["Head"]);
-
-        var cat = new Model3DGroup();
-        cat.Children.Add((Model3DGroup)art["Body"]);
-        cat.Children.Add(head);
         var pose = new Transform3DGroup();
-
         pose.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0,1,0), -20)));
         pose.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(1,0,0), 8)));
         cat.Transform = pose;
@@ -146,64 +98,21 @@ public sealed class CatScene : Grid
         pose.Children.Add(new ScaleTransform3D(scale, scale, scale));
         pose.Children.Add(new TranslateTransform3D(-scale*(bounds.X+bounds.SizeX/2),
             .28-scale*(bounds.Y+bounds.SizeY/2), -scale*(bounds.Z+bounds.SizeZ/2)));
-        return cat;
     }
 
-    private bool CanMove => host is {IsActive:true} && host.WindowState!=WindowState.Minimized &&
-        IsVisible && motionEnabled && SystemParameters.ClientAreaAnimation;
-
-    private void HostChanged(object? sender,EventArgs e) => RefreshMotion();
-    private void PreferenceChanged(object? sender,System.ComponentModel.PropertyChangedEventArgs e) => RefreshMotion();
-
-    private void RefreshMotion()
+    protected override void MotionChanged(bool on)
     {
-        if (CanMove)
-        {
-            if (!driftStarted) { drift.Begin(this,true); driftStarted=true; }
-            LookAt(System.Windows.Input.Mouse.GetPosition(this));
-        }
-        else
-        {
-            if (driftStarted) { drift.Remove(this); driftStarted=false; }
-            StopTracking(); target=look=new Point(); ApplyLook();
-        }
+        if (on == driftStarted) return;
+        if (on) drift.Begin(this,true); else drift.Remove(this);
+        driftStarted = on;
     }
 
-    public void LookAt(Point cursor)
-    {
-        if (!CanMove || ActualWidth<=0 || ActualHeight<=0) return;
-        Aim(new Point(Math.Tanh((cursor.X/ActualWidth-.5)*3.2),Math.Tanh((cursor.Y/ActualHeight-.5)*3)));
-    }
+    protected override Point Toward(Point cursor) => new(Math.Tanh((cursor.X/ActualWidth-.5)*3.2), Math.Tanh((cursor.Y/ActualHeight-.5)*3));
 
-    public void Center() { if (CanMove) Aim(new Point()); }
-
-    private void Aim(Point point)
+    protected override void ApplyLook()
     {
-        target=point;
-        if (tracking || (target-look).LengthSquared<.000004) return;
-        last=Stopwatch.GetTimestamp(); tracking=true;
-        CompositionTarget.Rendering+=Frame;
-    }
-
-    private void Frame(object? sender,EventArgs args)
-    {
-        long now=Stopwatch.GetTimestamp();
-        var diff=target-look;
-        if (diff.LengthSquared<.000004) { look=target; StopTracking(); }
-        else look+=diff*(1-Math.Exp(-12*Stopwatch.GetElapsedTime(last,now).TotalSeconds));
-        last=now; ApplyLook();
-    }
-
-    private void ApplyLook()
-    {
-        yaw.Angle=RestingHeadYaw+look.X*24;
-        pitch.Angle=-2+look.Y*13;
+        yaw.Angle=RestingYaw+look.X*24;
+        pitch.Angle=RestingPitch+look.Y*13;
         parallax.X=-look.X*6; parallax.Y=-look.Y*3;
-    }
-
-    private void StopTracking()
-    {
-        if (!tracking) return;
-        CompositionTarget.Rendering-=Frame; tracking=false;
     }
 }

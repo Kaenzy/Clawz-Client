@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "uidraw.h"
 
@@ -22,6 +23,9 @@ namespace UiTree
     // Present, so this ends two render passes after the last one was seen.
     bool GameScreenOpen();
     bool PauseScreenOpen(); // the same for the pause screen alone
+    bool ContainerOpen();   // the same when it is the inventory, a chest, a furnace...
+    bool ChatOpen();        // the chat, which is no game screen here
+    bool IsContainer(std::string_view screen); // by its name
     inline std::atomic<bool> pretendPaused = false; // clawz.page "pausetest:1"
     // Changes to what the game's controls draw (render thread, any screen: a filter checks itself which one is
     // rendering). Coordinates are UI units. Null members are skipped.

@@ -185,15 +185,19 @@ namespace
     }
 
     // Options::getPerspective(options): read every frame, so it also hands the Options object to
-    // GameOptions. Camera::forcePerspective >= 0 overrides the result (Freelook).
+    // GameOptions. Camera::forcePerspective >= 0 and lookBehind override the result (Freelook, Snaplook).
     using GetPerspectiveFn = int(__fastcall*)(void* options);
     GetPerspectiveFn oGetPerspective;
+    bool s_perspectiveHooked = false;
+    int Shown(int real)
+    {
+        const int forced = Camera::forcePerspective, view = forced >= 0 ? forced : real;
+        return !Camera::lookBehind ? view : view == 2 ? 1 : 2;
+    }
     int __fastcall hkGetPerspective(void* options)
     {
         GameOptions::Capture(options);
-        const int real = oGetPerspective(options);
-        const int forced = Camera::forcePerspective;
-        return forced >= 0 ? forced : real;
+        return Shown(oGetPerspective(options));
     }
 }
 
@@ -205,7 +209,7 @@ namespace Camera
         s_freelookHooked = s_setDirection &&
                            Hook(Sigs::Resolve(Sigs::UpdatePlayerFromCameraTick), &hkCameraTick, reinterpret_cast<void**>(&oCameraTick), "camera system tick") &&
                            Hook(Sigs::Resolve(Sigs::UpdatePlayerFromCamera), &hkUpdatePlayer, reinterpret_cast<void**>(&oUpdatePlayer), "_updatePlayer");
-        Hook(Sigs::Resolve(Sigs::OptionsGetPerspective), &hkGetPerspective, reinterpret_cast<void**>(&oGetPerspective), "Options::getPerspective");
+        s_perspectiveHooked = Hook(Sigs::Resolve(Sigs::OptionsGetPerspective), &hkGetPerspective, reinterpret_cast<void**>(&oGetPerspective), "Options::getPerspective");
         s_fovHooked = Hook(Sigs::Resolve(Sigs::LevelRendererRenderLevel), &hkRenderLevel, reinterpret_cast<void**>(&oRenderLevel), "LevelRenderer::renderLevel");
         s_turnHooked = Hook(Sigs::Resolve(Sigs::LocalPlayerApplyTurnDelta), &hkTurn, reinterpret_cast<void**>(&oTurn), "LocalPlayer::applyTurnDelta");
     }
@@ -232,5 +236,7 @@ namespace Camera
         const int* p = GameOptions::As<int>(GameOptions::kPerspective);
         return p ? *p : 0;
     }
-    bool ThirdPerson() { return (forcePerspective >= 0 ? forcePerspective.load() : Perspective()) != 0; }
+    int View() { return Shown(Perspective()); }
+    bool ThirdPerson() { return View() != 0; }
+    bool PerspectiveHooked() { return s_perspectiveHooked; }
 }

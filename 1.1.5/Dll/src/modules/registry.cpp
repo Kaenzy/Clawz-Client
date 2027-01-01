@@ -147,5 +147,5 @@ namespace Modules
 
     void EngineFrame() { FogControl::Apply(); } // after every module said what it wants from the fog
     void EngineShutdown() { FogControl::Release(); }
-    bool HudHidden() { return !Game::LocalPlayer(); }
+    float HudAlpha(const Module& m) { return Game::LocalPlayer() || !strcmp(m.name, "Watermark") ? 1.f : 0.f; } // main menu: the watermark only
 }

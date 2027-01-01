@@ -1,5 +1,9 @@
 // Page contents: a module's settings (the inspector) and the client Settings tab.
 #include "ui.h"
+#include "version.h"
+#if CLAWZ_GRAPHICS_API
+#include "graphicsapi.h"
+#endif
 
 namespace Ui
 {
@@ -94,7 +98,14 @@ namespace Ui
             const int z = ChoiceLine("##menusize", "Menu size", nullptr, sizes, s_menuSize, inner);
             if (z >= 0) s_menuSize = z;
         }
+#if CLAWZ_HUD_PLACES
+        const float half = std::floor((inner - 8.f) * 0.5f);
+        if (WideButton("##edithud2", "Edit HUD layout", 0xE7F8 /* screen */, half, A1(), A2(), false)) s_hudEdit = true;
+        ImGui::SameLine(0, inner - half * 2.f);
+        if (WideButton("##hudvisibility", "HUD Visibility", 0xE890 /* eye */, half, A1(), A2(), false)) s_visibilityOpen = true;
+#else
         if (WideButton("##edithud2", "Edit HUD layout", 0xE7F8 /* screen */, inner, A1(), A2(), false)) s_hudEdit = true;
+#endif
         EndGroup();
 
         SectionLabel("THEME");
@@ -156,6 +167,15 @@ namespace Ui
             dl->AddText(s_fontSemi, 13.f, p, Fade(kT1), CLIENT_NAME " v" CLAWZ_VERSION);
             dl->AddText(s_fontRegular, 11.5f, {p.x, p.y + 18.f}, Fade(kT3), "Minecraft Bedrock " CLIENT_VERSION);
             ImGui::Dummy({inner, 32.f});
+#if CLAWZ_GRAPHICS_API
+            {
+                static const std::vector<const char*> versions = {"Default", "DirectX 11", "DirectX 12"};
+                const int next = GraphicsApi::Next(), shown = next ? next - 10 : 0;
+                const int hit = ChoiceLine("##directx", "DirectX version", GraphicsApi::on11 ? "Now on 11. Changes when the launcher starts the game" : "Now on 12. Changes when the launcher starts the game",
+                                           versions, shown, inner);
+                if (hit >= 0 && hit != shown) GraphicsApi::SetNext(hit ? hit + 10 : 0);
+            }
+#endif
             if (WideButton("##unload", "Unload client", kIconPower, inner, kDanger, kDanger, true)) g_unload = true;
         }
         EndGroup();

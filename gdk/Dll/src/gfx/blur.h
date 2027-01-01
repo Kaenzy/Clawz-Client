@@ -47,6 +47,11 @@ namespace MotionBlur
     void Put(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11Texture2D* image, ID3D11RenderTargetView* target);
 
     // Depth of this frame for the cinematic style (null = none): view depth = b / (depth - a).
+    // One picture kept beside the game (PackCover): Hold copies it, PutHeld draws it over `target`, blended by alpha.
+    void Hold(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11Texture2D* image);
+    void PutHeld(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11Texture2D* image, ID3D11RenderTargetView* target, float alpha);
+    void DropHeld();
+
     void DebugDepth(); // clawz.page blurdepth: logs depth, distance and mask at some places of the next Natural frame
     // hand: the hand's own depth, when the game cleared the image before drawing it (same samples as depth)
     void SetDepth(ID3D11ShaderResourceView* depth, float a, float b, ID3D11ShaderResourceView* hand = nullptr);

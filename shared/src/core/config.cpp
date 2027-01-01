@@ -172,7 +172,7 @@ namespace
         Module* current = nullptr;
         bool inClient = false;
         int sections = 0;
-        char line[512];
+        char line[2048]; // the longest: an own crosshair (crosshairpixels.h)
         for (size_t pos = 0; pos < text.size();)
         {
             size_t end = text.find('\n', pos);

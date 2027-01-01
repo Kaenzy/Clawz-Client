@@ -179,7 +179,7 @@ namespace Ui
 
         ImVec4 rgb = ImGui::ColorConvertU32ToFloat4(s.color);
         char info[48];
-        if (s.alpha) snprintf(info, sizeof info, "RGB %d, %d, %d  ·  %d%%", int(rgb.x * 255 + .5f), int(rgb.y * 255 + .5f), int(rgb.z * 255 + .5f), int(rgb.w * 100 + .5f));
+        if (s.alpha) snprintf(info, sizeof info, "RGB %d, %d, %d\nOpacity %d%%", int(rgb.x * 255 + .5f), int(rgb.y * 255 + .5f), int(rgb.z * 255 + .5f), int(rgb.w * 100 + .5f));
         else snprintf(info, sizeof info, "RGB %d, %d, %d", int(rgb.x * 255 + .5f), int(rgb.y * 255 + .5f), int(rgb.z * 255 + .5f));
         dl->AddText(s_fontRegular, 13.f, {hx0.x + 2.f, hx1.y + 10.f}, Fade(kTextDim), info);
 

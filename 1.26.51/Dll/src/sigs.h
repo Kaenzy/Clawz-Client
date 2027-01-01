@@ -1,8 +1,8 @@
 #pragma once
 // Code signatures for Minecraft Bedrock 1.26.51.1 (GDK). gdk\tools\verify.py checks that each one matches
 // exactly once in the 26.51 image.
-// Many byte patterns come from the open-source Latite client's address list; rel >= 0 = the address is the target of the
-// rel32 at match + rel (a call site), else the match is the function itself.
+// rel >= 0 = the address is the target of the rel32 at match + rel, else the match is the function itself.
+// Some patterns: Latite.
 // Use: Sigs::Resolve(Sigs::BobHurt).
 #include "game.h"
 
@@ -220,5 +220,16 @@ namespace Sigs
     inline constexpr int kNameTagOwnPlayerJump = 7;
     // HudScreenController's "#slot_selected" binding: cmp ebx,[rbp+selected slot]; sete al; ... (Hotbar Animations patches the compare)
     inline constexpr Def HotbarSelected{"hotbar selected slot", "3B 9D 94 03 00 00 0F 94 C0 80 BD 90 03 00 00 00 0F 94 C1"};
+    // UIAnimationComponent::_tickUIAnim(component, UIAnim*, new animations, seconds)
+    inline constexpr Def TickUiAnim{"UIAnimationComponent::_tickUIAnim",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC E8 00 00 00 48 8D AC 24 80 00 00 00 44 0F 29 45 50 0F 29 7D 40 0F 29 75 30 48 C7 45 28 FE FF FF FF 0F 28 D3 4D 89 C5"};
+    // void LegacyClientNetworkHandler::handle(this, const NetworkIdentifier&, const ContainerOpenPacket& / ContainerClosePacket&)
+    inline constexpr Def HandleContainerOpen{"LegacyClientNetworkHandler::handle(ContainerOpenPacket)",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC E8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 60 FE FF FF FF 4C 89 C6 48 89 D7 48 89 CB 48 8B 49 58"};
+    inline constexpr Def HandleContainerClose{"LegacyClientNetworkHandler::handle(ContainerClosePacket)",
+        "55 41 57 41 56 41 54 56 57 53 48 81 EC F0 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 68 FE FF FF FF 4C 89 C6 48 89 CB 48 8B 49 58"};
+    // void LoopbackPacketSender::sendToServer(this, Packet&)
+    inline constexpr Def SendToServer{"LoopbackPacketSender::sendToServer",
+        "41 57 41 56 41 54 56 57 55 53 48 81 EC A0 01 00 00 48 89 D6 48 89 CF 48 8B 05 ? ? ? ?"};
     inline constexpr uint8_t kHotbarSelectedCompare[6] = {0x3B, 0x9D, 0x94, 0x03, 0x00, 0x00};
 }

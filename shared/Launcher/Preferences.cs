@@ -17,6 +17,12 @@ internal static class Preferences
     /// <summary>"Playing Clawz" on Discord. The clients read this line themselves, also while playing (gdk\Dll\src\core\discord.cpp).</summary>
     internal static bool Discord { get => Read("discord") != "0"; set => Write("discord", value ? null : "0"); }
 
+    /// <summary>"11", "12" or null = what the game takes by itself (DirectX). The clients have the same choice (gdk\Dll\src\core\graphicsapi.cpp).</summary>
+    internal static string? DirectX { get => Read("directx") is "11" or "12" ? Read("directx") : null; set => Write("directx", value); }
+
+    /// <summary>The Christmas picture in its season (ChristmasScene).</summary>
+    internal static bool Christmas { get => Read("christmas") != "0"; set => Write("christmas", value ? null : "0"); }
+
     /// <summary>A newer launcher that doesn't start on this PC: not tried again.</summary>
     internal static string? FailedLauncher { get => Read("failedLauncher"); set => Write("failedLauncher", value); }
 

@@ -20,8 +20,8 @@ namespace
         UnlockFps() : Module("Unlock FPS", "Turns off VSync: more FPS and lower input delay", Category::Misc)
         {
             // A steady cap (e.g. 2-3x your monitor's refresh rate) feels smoother than unlimited FPS,
-            // whose frame times swing a lot and starve the game's other threads.
-            settings.push_back(Setting::MakeToggle("Limit FPS", true));
+            // whose frame times swing a lot and starve the game's other threads. Off by default: "unlock" means no limit.
+            settings.push_back(Setting::MakeToggle("Limit FPS", false));
             settings.push_back(Setting::MakeSlider("Max FPS", 240.f, 30.f, 1000.f, "%.0f").Under(0));
             settings.push_back(Setting::MakeToggle("Low latency", true));
         }

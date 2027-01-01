@@ -1,17 +1,17 @@
 # Clawz for the GDK versions (1.26.51.1, 1.26.70.3, 1.26.71.1): what is in, what is not
 
-Everything is free: no account, key or activation, and the client itself needs no server. 47 modules, the same in every version.
+Everything is free: no account, key or activation, and the client itself needs no server. 57 modules in every version.
 
 | Tab | Modules |
 | --- | --- |
-| HUD | Watermark, Module List, FPS Counter, Ping, Server Info, CPS Counter, Coordinates, Keystrokes, Armor HUD, Item Counter, Combo Counter, Hive Stats, Tab List, Custom Crosshair, Center Crosshair, Hotbar Animations, Game Chat (moves / resizes the game's own chat) |
+| HUD | Watermark, Module List, FPS Counter, Ping, Server Info, CPS Counter, Coordinates, Keystrokes, Armor HUD, Item Counter, Combo Counter, Hive Stats, Tab List, Custom Crosshair (also drawn pixel by pixel in its own editor), Center Crosshair, Hotbar Animations, Game Chat (moves / resizes the game's own chat) |
 | Render | Fullbright, Motion Blur, Saturation (the world alone or the whole picture), Hit Color, Aspect Ratio (with "Stretch HUD"), Fog, No Render, Third Person Nametag (the game's own tag) |
 | Movement | Toggle Sneak, Toggle Sprint, Auto Sprint |
-| Player | Zoom, Freelook, FOV Changer, Static FOV, Smooth Camera, China Hat, Jump Circles, No Hurt Cam, Viewmodel (each hand on its own, or locked together), Swing |
+| Player | Zoom, Freelook, Snaplook (hold to see behind you), FOV Changer, Static FOV, Smooth Camera, China Hat, Jump Circles, No Hurt Cam, Viewmodel (each hand on its own, or locked together), Swing, Fast Inventory (container screens open and close without the slide; optional: the inventory opens without waiting for the server, off by default), Close Recipe Book (inventory, crafting table and furnaces open without it), Center Mouse (the mouse starts in the middle of a screen) |
 | World | Time Changer, Weather Changer, Hitboxes, Waypoints, Block Overlay, Break Progress, Item Physics |
 | Misc | Entity Smoothing, Unlock FPS, Pause FPS Limit (on by default; only while nobody is at the game), No Auto Offhand, Anti-AFK, Text Hotkeys (messages and commands on keys), Skin Stealer (wear another player's whole skin, or save it), Hive Utils |
 
-Also in: HUD editor, saved configs, keybinds, themes, menu size and layout, live previews, Discord status (switch in the launcher's settings).
+Also in: HUD editor, HUD Visibility (Settings: where the HUD shows, for all of it or single elements, and a key that hides it), saved configs, keybinds, themes, menu size and layout, live previews, Discord status (switch in the launcher's settings), DirectX version: default, 11 or 12 (Settings, from the next start with the launcher).
 
 ## HUD elements
 All of them have the same card settings (fill solid / gradient / none, colors, border and its width, accent bar on any side,
@@ -45,4 +45,5 @@ Code: `gdk\Dll\src\modules\hud\hudstyle.*` (a new element derives from `StyledHu
 | Sneak Fix | for 1.1.5's server echo of the sneak flag; not looked at on 1.26 |
 | Smooth Sneak | gives 1.1.5 the sneak camera of newer versions |
 | Fullscreen | the game has its own fullscreen video option (`options.fullscreen`); whether it also has a key for it: TODO-VERIFY |
-| Skybox, Resource Packs, First Person Body | not main features; possible later, each needs its own engine work |
+| Resource Packs | change packs while playing: Settings > Global Resources, then close Settings. The last picture stays for the 2 to 3 seconds of loading. |
+| Skybox, First Person Body | not main features; possible later, each needs its own engine work |

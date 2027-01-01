@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace ClawzLauncher;
@@ -52,13 +53,19 @@ public partial class LauncherWindow : Window
     private bool launching, checking;
     private bool updating, updateTried;
     private string launchError = "";
+    private readonly Brush plain; // the window without the Christmas picture
+    private Brush? picture;
     private CancellationTokenSource? opening; // set while waiting for the game: closing the window is fine then
 
     public LauncherWindow()
     {
         InitializeComponent();
-        ClientVersion.Text = LauncherVersion;
-        Home.ShowCat(white: true);
+        DirectXChoice.ItemsSource = new DirectXEntry[] { new("", "Default"), new("11", "DirectX 11"), new("12", "DirectX 12") };
+        ClientVersion.Text = Catalog.Folder == null ? LauncherVersion : $"Local build · {LauncherVersion}";
+        if (Catalog.Folder != null) Title = "Clawz - Local build";
+        plain = Frame.Background;
+        ShowScene(true);
+        PackImport.KeepPath();
         ShowClients(Catalog.Known());
         Loaded += async (_, _) =>
         {
@@ -71,8 +78,27 @@ public partial class LauncherWindow : Window
             await RefreshAsync();
             await FetchAsync();
         };
-        MouseMove += (_, e) => Home.LookAt(e.GetPosition(Home));
-        MouseLeave += (_, _) => Home.Center();
+        MouseMove += (_, e) => Scene.LookAt(e.GetPosition(Scene));
+        MouseLeave += (_, _) => Scene.Center();
+    }
+
+    private CatView Scene => picture != null ? Christmas : Home;
+
+    /// <summary>The cat's scene, or none of it behind the settings.</summary>
+    private void ShowScene(bool shown)
+    {
+        picture = ChristmasScene.Shown ? picture ?? Christmas.Picture() : null;
+        bool christmas = picture != null;
+        Scene.ShowCat(white: Selected?.Client.Gdk ?? true);
+        Home.Visibility = shown && !christmas ? Visibility.Visible : Visibility.Collapsed;
+        Christmas.Visibility = shown && christmas ? Visibility.Visible : Visibility.Collapsed;
+        Frame.Background = shown && christmas ? picture : plain;
+        // Text that lies on the picture.
+        StatusBox.Background = christmas ? new SolidColorBrush(Color.FromArgb(0xD8, 0x1C, 0x1B, 0x25)) : null;
+        StatusBox.Padding = christmas ? new Thickness(10, 6, 10, 6) : new Thickness(4, 0, 4, 0);
+        var onPicture = new SolidColorBrush(Color.FromRgb(0xE4, 0xE0, 0xEE));
+        Status.Foreground = christmas ? onPicture : new SolidColorBrush(Color.FromRgb(0xA9, 0xA9, 0xBD));
+        MenuHint.Foreground = christmas ? onPicture : new SolidColorBrush(Color.FromRgb(0xB7, 0xB2, 0xC6));
     }
 
     /// <summary>Null while there is no list.</summary>
@@ -181,7 +207,7 @@ public partial class LauncherWindow : Window
     private void ShowStatus(string text)
     {
         Status.Text = text;
-        Status.Visibility = Home.Visibility == Visibility.Visible && text.Length != 0 ? Visibility.Visible : Visibility.Collapsed;
+        Status.Visibility = HomeActions.Visibility == Visibility.Visible && text.Length != 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void VersionChanged(object sender, SelectionChangedEventArgs e)
@@ -190,7 +216,7 @@ public partial class LauncherWindow : Window
         picked |= !filling;
         var client = selected.Client;
         launchError = "";
-        Home.ShowCat(white: client.Gdk);
+        Scene.ShowCat(white: client.Gdk);
         ShowAbout();
         ExtraFolder.Content = Minecraft.ExtraFolderName(client);
         ShowHome();
@@ -198,7 +224,7 @@ public partial class LauncherWindow : Window
 
     private void ShowAbout()
     {
-        string from = Client.Embedded() != null ? "Your settings stay on your PC." : "Clawz comes from GitHub, your settings stay on your PC.";
+        string from = Catalog.Folder != null ? "Using local clients from " + Catalog.Folder : Client.Embedded() != null ? "Your settings stay on your PC." : "Clawz comes from GitHub, your settings stay on your PC.";
         About.Text = (Selected is VersionEntry selected ? $"Clawz {selected.ClientVersion} for Minecraft {selected.Client.GameVersion}\n" : "") + "Free, no account. " + from;
     }
 
@@ -207,13 +233,17 @@ public partial class LauncherWindow : Window
     private void SettingsClick(object sender, RoutedEventArgs e)
     {
         if (launching) return;
-        Home.Visibility = HomeActions.Visibility = Status.Visibility = Visibility.Collapsed;
+        ShowScene(false);
+        HomeActions.Visibility = Status.Visibility = Visibility.Collapsed;
         SettingsPanel.Visibility = SettingsHeader.Visibility = Visibility.Visible;
         FolderHeading.Text = FolderTitle;
         LinkHeading.Text = LinkTitle;
         FolderButtons.IsEnabled = Selected != null;
         ShowSync();
         DiscordSwitch.IsChecked = Preferences.Discord;
+        PacksSwitch.IsChecked = PackImport.Registered;
+        DirectXChoice.SelectedValue = Preferences.DirectX ?? "";
+        ChristmasSwitch.IsChecked = Preferences.Christmas;
         Play.IsDefault = false;
         Back.Focus();
     }
@@ -221,7 +251,8 @@ public partial class LauncherWindow : Window
     private void BackClick(object sender, RoutedEventArgs e)
     {
         SettingsPanel.Visibility = SettingsHeader.Visibility = Visibility.Collapsed;
-        Home.Visibility = HomeActions.Visibility = Visibility.Visible;
+        ShowScene(true);
+        HomeActions.Visibility = Visibility.Visible;
         ShowHome();
         Play.IsDefault = true;
         SettingsButton.Focus();
@@ -279,11 +310,14 @@ public partial class LauncherWindow : Window
     private void ShowSync(List<Client>? choice = null)
     {
         static Visibility When(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
-        bool sync = clients.Count > 1, discord = clients.Exists(client => client.Gdk);
+        bool sync = clients.Count > 1, discord = clients.Exists(client => client.Gdk), christmas = ChristmasScene.IsSeason(DateTime.Now);
         SyncRow.Visibility = When(sync);
-        DiscordSwitch.Visibility = When(discord);
+        DiscordSwitch.Visibility = PacksSwitch.Visibility = PacksLine.Visibility = When(discord);
+        DirectXLine.Visibility = DirectXRow.Visibility = When(clients.Exists(client => client.RendererChoice.Length != 0));
         GeneralLine.Visibility = When(sync && discord);
-        General.Visibility = When(sync || discord);
+        ChristmasSwitch.Visibility = When(christmas);
+        ChristmasLine.Visibility = When(christmas && (sync || discord));
+        General.Visibility = When(sync || discord || christmas);
         SyncSwitch.IsChecked = choice != null || Preferences.Sync;
         SyncChoice.ItemsSource = choice;
         SyncText.Text = choice != null ? "Start with the settings of"
@@ -318,6 +352,30 @@ public partial class LauncherWindow : Window
     {
         Preferences.Discord = DiscordSwitch.IsChecked == true;
         DiscordSwitch.IsChecked = Preferences.Discord; // what was saved
+    }
+
+    private void PacksChanged(object sender, RoutedEventArgs e)
+    {
+        bool on = PacksSwitch.IsChecked == true;
+        if (on == PackImport.Registered) return;
+        try { PackImport.Registered = on; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { PacksText.Text = "Windows didn’t allow it."; }
+        PacksSwitch.IsChecked = PackImport.Registered;
+    }
+
+    private sealed record DirectXEntry(string Value, string Title, string State = "");
+
+    private void DirectXChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (DirectXChoice.SelectedValue is not string chosen) return;
+        Preferences.DirectX = chosen.Length != 0 ? chosen : null;
+        DirectXChoice.SelectedValue = Preferences.DirectX ?? ""; // what was saved
+    }
+
+    private void ChristmasChanged(object sender, RoutedEventArgs e)
+    {
+        Preferences.Christmas = ChristmasSwitch.IsChecked == true;
+        ChristmasSwitch.IsChecked = Preferences.Christmas; // what was saved
     }
 
     private const string LinkTitle = "Links";
@@ -360,10 +418,10 @@ public partial class LauncherWindow : Window
         launchError = "";
         Preferences.LastVersion = client.GameVersion;
         bool sync = Preferences.Sync && clients.Count > 1;
-        Home.MotionEnabled = false;
+        Scene.MotionEnabled = false;
         Versions.IsEnabled = SettingsButton.IsEnabled = false;
         SetPlay("Starting…", false);
-        ShowStatus("Checking Clawz…");
+        ShowStatus(Catalog.Folder == null ? "Checking Clawz…" : "Checking local build…");
         try
         {
             await Dispatcher.Yield(DispatcherPriority.Background); // repaint before Windows activates the game
@@ -399,7 +457,7 @@ public partial class LauncherWindow : Window
         catch (Exception ex) { launchError = ex.Message; }
         opening = null;
         launching = false;
-        Home.MotionEnabled = true;
+        Scene.MotionEnabled = true;
         Versions.IsEnabled = SettingsButton.IsEnabled = true;
         SetPlay("Play", true);
         await RefreshAsync();

@@ -3,8 +3,7 @@
 // deaths, and when to queue again. No game or menu code in here: tools\hivetest.cpp plays whole matches through it.
 //
 // The mode comes from the server itself: "/connection" answers "You are connected to server name SKY-DUOS123", and
-// "SKY-DUOS" is exactly what "/q" takes. Message texts: two public clients that agree with each other (Flarial's
-// HiveUtils / HiveModeCatcher, OnixClient_Scripts' HiveAutoQueue / KillDing / hivewinstreak), facts only.
+// "SKY-DUOS" is exactly what "/q" takes. The message texts are the server's own.
 // TODO-VERIFY on the live server: the client logs the server's announcements ("hive:" lines) to compare.
 #include <algorithm>
 #include <cctype>

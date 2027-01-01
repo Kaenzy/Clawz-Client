@@ -25,9 +25,16 @@ internal static class Minecraft
     /// <summary>Null until the game has been opened once.</summary>
     internal static string? ResourcePacks(Client client)
     {
-        if (!client.Gdk) return LocalState(client, @"games\com.mojang\resource_packs");
+        return client.Gdk ? GdkResourcePacks() : LocalState(client, @"games\com.mojang\resource_packs");
+    }
+
+    /// <summary>All GDK versions use this folder; Bedrock Launcher puts the active installation's there.</summary>
+    /// <param name="create">Make it when it is missing: Minecraft's folder can lack it after the last pack was deleted.</param>
+    internal static string? GdkResourcePacks(bool create = false)
+    {
         string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "Minecraft Bedrock", "Users", "Shared", "games", "com.mojang", "resource_packs");
+        if (create && Directory.Exists(Path.GetDirectoryName(path))) Directory.CreateDirectory(path);
         return Directory.Exists(path) ? path : null;
     }
 
@@ -70,7 +77,9 @@ internal static class Minecraft
         {
             waiting();
             Process? started;
-            while ((started = await Task.Run(() => Running(client, ignoreOthers: true))) == null) await Task.Delay(500, cancel);
+            // The DirectX version has to be set right after the start.
+            while ((started = await Task.Run(() => Running(client, ignoreOthers: true))) == null) await Task.Delay(DirectX.Wanted(client) ? 50 : 500, cancel);
+            if (DirectX.Wanted(client)) DirectX.Use(client, started, Preferences.DirectX!);
             if (client.Gdk) return await WindowAsync(client, started, null, cancel);
             // A UWP game has no window of its own to wait for, and Windows has only just created the process.
             await Task.Delay(3000, cancel);
@@ -99,9 +108,15 @@ internal static class Minecraft
     private static async Task<Process> WindowAsync(Client client, Process? game, Process? helper, CancellationToken cancel)
     {
         Stopwatch? helperGone = null;
-        for (var wait = Stopwatch.StartNew(); wait.Elapsed < TimeSpan.FromSeconds(90); await Task.Delay(250, cancel))
+        bool directX = game == null && DirectX.Wanted(client);
+        for (var wait = Stopwatch.StartNew(); wait.Elapsed < TimeSpan.FromSeconds(90); await Task.Delay(directX ? 10 : 250, cancel))
         {
-            game ??= Running(client, ignoreOthers: false);
+            game ??= await Task.Run(() => Running(client, ignoreOthers: false));
+            if (directX && game != null)
+            {
+                DirectX.Use(client, game, Preferences.DirectX!);
+                directX = false;
+            }
             if (game == null)
             {
                 // The helper ends right after starting the game: no game some time after that = it couldn't.

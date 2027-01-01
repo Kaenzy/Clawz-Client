@@ -18,6 +18,10 @@
 #include <cstring>
 #include <vector>
 
+#ifndef CLAWZ_HOST
+namespace PackRefresh { void Tick(); void Poll(); }
+#endif
+
 namespace
 {
     using namespace Off;
@@ -42,12 +46,15 @@ namespace
 
     using FrameFn = uintptr_t (*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
     FrameFn oClientFrame;
-    std::atomic<void (*)()> s_gameThread[6];
+    std::atomic<void (*)()> s_gameThread[8];
     uintptr_t hkClientFrame(uintptr_t self, uintptr_t a, uintptr_t b, uintptr_t c)
     {
         s_clientInstance = self - kFrameThis; // captures it
         for (auto& f : s_gameThread)
             if (void (*fn)() = f) fn();
+#ifndef CLAWZ_HOST
+        PackRefresh::Tick();
+#endif
         return oClientFrame(self, a, b, c);
     }
 
@@ -280,6 +287,9 @@ namespace Game
         const uintptr_t player = ResolveLocalPlayer();
         if (player != s_localPlayer) Log("game: local player %p", reinterpret_cast<void*>(player));
         s_localPlayer = player;
+#ifndef CLAWZ_HOST
+        PackRefresh::Poll();
+#endif
     }
 
     unsigned long ClientTickThread() { return s_clientTickThread; }

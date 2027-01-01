@@ -14,7 +14,11 @@ if defined ONLY (set "LIST=%ONLY%" & set "OUT=%ONLY%\release" & set "EXE=Clawz-%
 )
 for %%v in (%LIST%) do (
   echo Building %%v
-  cmd /c %%v\Dll\build.bat > %%v\Dll\build.log 2>&1 || (type %%v\Dll\build.log & echo BUILD FAILED: %%v & exit /b 1)
+  set "BUILD=%%v\Dll\build.bat"
+  if not exist "!BUILD!" if exist "%%v\Dll\src\gameversion.h" (
+    for /f %%n in ('python -E -c "import json; print(json.load(open('%%v/client.json'))['name'])"') do set "BUILD=gdk\Dll\build.bat %%v %%n"
+  )
+  cmd /c !BUILD! > %%v\Dll\build.log 2>&1 || (type %%v\Dll\build.log & echo BUILD FAILED: %%v & exit /b 1)
 )
 if exist "%OUT%\publish" rmdir /s /q "%OUT%\publish"
 dotnet publish shared\Launcher\ClawzLauncher.csproj -c Release -p:PublishSingleFile=true -p:DebugType=none "-p:Only=%ONLY%" -o "%OUT%\publish" --nologo -v q || exit /b 1

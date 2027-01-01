@@ -19,6 +19,7 @@ namespace Camera
     void DebugTurn(float pitch, float yaw); // clawz.page "turn:p,y": a mouse turn in degrees
     int Perspective();     // the perspective option (0 first person, 1 third person back, 2 front)
 
+    int View();            // the one on screen: Freelook's and Snaplook's included
     bool ThirdPerson();    // the own player model is visible (forced perspective included)
 
     // FOV filters (degrees, vertical), applied in this order to the world camera's FOV.
@@ -38,4 +39,7 @@ namespace Camera
     inline std::atomic<float> handStretch = 1.f;
     // >= 0: Options::getPerspective returns this (0 first person, 1 third person back, 2 front).
     inline std::atomic<int> forcePerspective = -1;
+    // Snaplook, on top of that: the view from the front, or from the back for somebody who plays in the front view.
+    inline std::atomic<bool> lookBehind = false;
+    bool PerspectiveHooked();
 }

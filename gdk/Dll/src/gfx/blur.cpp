@@ -429,8 +429,37 @@ namespace MotionBlur
         from->Release();
     }
 
+    static ID3D11Texture2D* s_held;
+    void DropHeld() { SafeRelease(s_held); }
+
+    void Hold(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D* image)
+    {
+        DropHeld();
+        ID3D11Texture2D* from = Prepare(dev, image);
+        if (!from) return;
+        D3D11_TEXTURE2D_DESC desc;
+        s_frame->GetDesc(&desc);
+        if (SUCCEEDED(dev->CreateTexture2D(&desc, nullptr, &s_held))) ctx->CopyResource(s_held, from);
+        from->Release();
+    }
+
+    void PutHeld(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D* image, ID3D11RenderTargetView* target, float alpha)
+    {
+        if (!s_held) return;
+        ID3D11Texture2D* from = Prepare(dev, image);
+        if (!from) return;
+        from->Release();
+        D3D11_TEXTURE2D_DESC now, held;
+        s_frame->GetDesc(&now), s_held->GetDesc(&held);
+        if (now.Width != held.Width || now.Height != held.Height || now.Format != held.Format) return DropHeld(); // resized meanwhile
+        ctx->CopyResource(s_frame, s_held);
+        const FLOAT factor[4] = {alpha, alpha, alpha, alpha};
+        FullscreenPass(ctx, target, s_psCopy, s_point, nullptr, alpha < 1.f ? s_blend : nullptr, factor);
+    }
+
     void Release()
     {
+        DropHeld();
         ReleaseTextures();
         SafeRelease(s_vs);
         SafeRelease(s_psCopy);

@@ -7,6 +7,8 @@
 #include "clicks.h"
 #include "sigs.h"
 #include "centercrosshair.h"
+#include "crosshairpixels.h"
+#include "ui.h"
 
 namespace
 {
@@ -46,7 +48,8 @@ namespace
     public:
         Crosshair() : Module("Custom Crosshair", "Draws your own crosshair style, size and color", Category::Hud)
         {
-            settings.push_back(Setting::MakeChoice("Style", 0, {"Cross", "Dot", "Circle", "Cross + Dot", "T-Shape"}));
+            settings.push_back(Setting::MakeChoice("Style", 0, {"Cross", "Dot", "Circle", "Cross + Dot", "T-Shape", "My own"}));
+            settings.push_back(Setting::MakeSlider("Pixel size", 2.f, 1.f, 6.f, "%.0f px"));
             settings.push_back(Setting::MakeSlider("Size", 7.f, 2.f, 20.f, "%.0f px"));
             settings.push_back(Setting::MakeSlider("Gap", 3.f, 0.f, 12.f, "%.0f px"));
             settings.push_back(Setting::MakeSlider("Thickness", 2.f, 1.f, 5.f, "%.0f px"));
@@ -58,9 +61,13 @@ namespace
             settings.push_back(Setting::MakeSlider("Spread", 100.f, 25.f, 250.f, "%.0f%%").Under(kMode, 1).In("DYNAMIC", "Spread"));
             settings.push_back(Setting::MakeSlider("Animation speed", 100.f, 25.f, 300.f, "%.0f%%").Under(kMode, 1).In("DYNAMIC", "Speed"));
             settings.push_back(Setting::MakeToggle("Bow precision", true).Under(kMode, 1).Desc("Wide when you start drawing, normal when fully drawn"));
+            pixels.Draw(CrosshairPixels::kCross, IM_COL32_WHITE);
         }
-        enum { kMode = 7, kSpread, kSpeed, kBow };
-        bool HidesVanilla() const { return enabled && settings[6].on; }
+        enum { kStyle, kPixelSize, kSize, kGap, kThickness, kColor, kOutline, kHideVanilla, kMode, kSpread, kSpeed, kBow };
+        static constexpr int kOwn = 5; // style
+        bool Own() const { return settings[kStyle].choice == kOwn; }
+        // With an empty drawing the game's own stays: nobody plays without any by accident.
+        bool HidesVanilla() const { return enabled && settings[kHideVanilla].on && !(Own() && pixels.Empty()); }
         bool Dynamic() const { return settings[kMode].choice == 1; }
 
         // Extra gap (px at Spread 100%) animated toward hits and bow charge.
@@ -79,6 +86,27 @@ namespace
                 value += (target - value) * (1.f - std::exp(-dt * speed * (target > value ? 30.f : 14.f)));
             }
         };
+
+        // The own drawing: a cross to begin with.
+        CrosshairPixels pixels;
+        bool drawn = false; // by the player
+        bool SettingVisible(int i) const override { return i == kPixelSize ? Own() : !(Own() && i >= kSize && i <= kColor); }
+        void AfterSetting(int i, float width) override
+        {
+            if (i == kStyle && Own() && Theme::Button("##editcrosshair", "Edit crosshair", 0xE70F /* pencil */, width)) Ui::s_crosshairOpen = true;
+        }
+        void WriteExtra(std::string& out) override { out += "x:pixels=" + pixels.Encode() + "\n"; } // one value: the settings sync takes over whole ones
+        void ReadExtra(const char* what, const char* value) override
+        {
+            CrosshairPixels read;
+            if (strcmp(what, "pixels") || !read.Decode(value)) return;
+            CrosshairPixels start;
+            start.Draw(CrosshairPixels::kCross, IM_COL32_WHITE);
+            const bool own = !read.Empty() && read != start;
+            if (drawn && !own) return; // a config made without a drawing doesn't take the player's away
+            pixels = read;
+            drawn |= own;
+        }
 
         void OnDisable() override { Input::WantMouse(this, false); }
         void OnFrame() override
@@ -132,12 +160,13 @@ namespace
         // `spread` = extra gap in px at Spread 100% (dynamic mode).
         void Draw(ImDrawList* dl, ImVec2 c, float k, float spread = 0.f)
         {
-            const int style = S(0).choice;
-            const float size = S(1).value * k, th = S(3).value * k, o = k;
+            const int style = S(kStyle).choice;
+            if (style == kOwn) return DrawOwn(dl, c, k, std::round(spread * S(kSpread).value / 100.f * k));
+            const float size = S(kSize).value * k, th = S(kThickness).value * k, o = k;
             // Whole pixels so the bars stay crisp while the gap animates.
-            const float gap = std::round(std::max(0.f, S(2).value + spread * S(kSpread).value / 100.f) * k);
-            const ImU32 col = S(4).color;
-            const bool outline = S(5).on;
+            const float gap = std::round(std::max(0.f, S(kGap).value + spread * S(kSpread).value / 100.f) * k);
+            const ImU32 col = S(kColor).color;
+            const bool outline = S(kOutline).on;
 
             auto bar = [&](ImVec2 a, ImVec2 b) {
                 if (outline) dl->AddRectFilled({a.x - o, a.y - o}, {b.x + o, b.y + o}, IM_COL32(0, 0, 0, 160));
@@ -160,10 +189,53 @@ namespace
             if (style == 2)
             {
                 // The ring can move smoothly (anti-aliased anyway).
-                float r = std::max(0.f, S(2).value + spread * S(kSpread).value / 100.f) * k + size * 0.5f;
+                float r = std::max(0.f, S(kGap).value + spread * S(kSpread).value / 100.f) * k + size * 0.5f;
                 if (outline) dl->AddCircle(c, r, IM_COL32(0, 0, 0, 160), 48, th + 2 * o);
                 dl->AddCircle(c, r, col, 48, th);
             }
+        }
+
+        // `open` = px the outer pixels move away from the middle (dynamic mode); the 3 x 3 in the middle stay.
+        void DrawOwn(ImDrawList* dl, ImVec2 c, float k, float open)
+        {
+            const int n = pixels.size;
+            const float s = S(kPixelSize).value * k;
+            const ImVec2 at = {std::floor(c.x - n * s * 0.5f), std::floor(c.y - n * s * 0.5f)};
+            const auto moved = [&](int x, int y) {
+                const int dx = x - n / 2, dy = y - n / 2, ax = std::abs(dx), ay = std::abs(dy);
+                if (open == 0.f || std::max(ax, ay) <= 1) return ImVec2{};
+                return ImVec2{ax < ay ? 0.f : dx > 0 ? open : -open, ay < ax ? 0.f : dy > 0 ? open : -open};
+            };
+            const auto together = [&](int x, int y, int x2, int y2) {
+                const ImVec2 a = moved(x, y), b = moved(x2, y2);
+                return a.x == b.x && a.y == b.y;
+            };
+            const auto corner = [&](int x, int y) {
+                const ImVec2 m = moved(x, y);
+                return ImVec2{at.x + x * s + m.x, at.y + y * s + m.y};
+            };
+            if (S(kOutline).on) // on the empty sides only, so nothing lies over a pixel or twice on the same spot
+                for (int y = 0; y < n; ++y)
+                    for (int x = 0; x < n; ++x)
+                    {
+                        if (!pixels.At(x, y)) continue;
+                        const ImVec2 p = corner(x, y), q = {p.x + s, p.y + s};
+                        const auto side = [&](ImVec2 a, ImVec2 b) { dl->AddRectFilled(a, b, IM_COL32(0, 0, 0, 160)); };
+                        const auto open_ = [&](int nx, int ny) { return !pixels.At(nx, ny) || !together(x, y, nx, ny); };
+                        const bool l = open_(x - 1, y), r = open_(x + 1, y), u = open_(x, y - 1), d = open_(x, y + 1);
+                        if (l) side({p.x - k, p.y}, {p.x, q.y});
+                        if (r) side({q.x, p.y}, {q.x + k, q.y});
+                        if (u) side({p.x, p.y - k}, {q.x, p.y});
+                        if (d) side({p.x, q.y}, {q.x, q.y + k});
+                        if (l && u && open_(x - 1, y - 1)) side({p.x - k, p.y - k}, p);
+                        if (r && u && open_(x + 1, y - 1)) side({q.x, p.y - k}, {q.x + k, p.y});
+                        if (l && d && open_(x - 1, y + 1)) side({p.x - k, q.y}, {p.x, q.y + k});
+                        if (r && d && open_(x + 1, y + 1)) side(q, {q.x + k, q.y + k});
+                    }
+            pixels.Rects(together, [&](int x0, int y0, int x1, int y1, ImU32 color) {
+                const ImVec2 p = corner(x0, y0);
+                dl->AddRectFilled(p, {p.x + (x1 - x0) * s, p.y + (y1 - y0) * s}, color);
+            });
         }
 
     private:
@@ -182,6 +254,15 @@ namespace
         if (s_crosshair && s_crosshair->HidesVanilla()) return;
         CenterCrosshairCall([&] { oCursorRender(self, ctx, a3, a4, a5, a6); }, reinterpret_cast<uintptr_t>(ctx), reinterpret_cast<uintptr_t>(a4));
     }
+}
+
+namespace OwnCrosshair
+{
+    CrosshairPixels& Pixels() { return s_crosshair->pixels; }
+    void Changed() { s_crosshair->drawn = true; }
+    Module& Owner() { return *s_crosshair; }
+    bool Chosen() { return s_crosshair->Own(); }
+    Setting& PixelSize() { return s_crosshair->settings[Crosshair::kPixelSize]; }
 }
 
 Module* CreateCrosshair()

@@ -153,7 +153,9 @@ namespace
             {
                 Theme::Section("WEARING");
                 const std::string name = SkinWear::WornName();
-                if (Theme::ActionCard("##worn", name.empty() ? "Player" : name.c_str(), "Copied skin", "Take off", nullptr, width)) SkinWear::Restore();
+                const int r = Theme::ActionCard("##worn", name.empty() ? "Player" : name.c_str(), "Copied skin", "Take off", "Save", width);
+                if (r == 1) SkinWear::Restore();
+                if (r == 2) SaveWorn(name);
             }
             Theme::Section("PLAYERS");
             if (Theme::Button("##skinfolder", "Open folder", kFolderIcon, width)) OpenFolder();
@@ -198,8 +200,22 @@ namespace
         static bool Save(const Game::SkinImage& skin, const std::string& name, uintptr_t impl)
         {
             const bool ok = SaveSkin(skin, name, impl);
-            Ui::NotifyInfo(ok ? "Skin saved" : "Couldn't save the skin", name.c_str(), ok ? kDoneIcon : kSaveIcon, 2.5f);
+            Said(ok, name);
             return ok;
+        }
+
+        // Not from the player list: its player may have left.
+        static void SaveWorn(const std::string& name)
+        {
+            const bool ok = SkinWear::ReadWorn([&](uintptr_t impl) {
+                Game::SkinImage skin;
+                return ReadImpl(impl, skin) && SaveSkin(skin, name, impl);
+            });
+            Said(ok, name);
+        }
+        static void Said(bool saved, const std::string& name)
+        {
+            Ui::NotifyInfo(saved ? "Skin saved" : "Couldn't save the skin", name.c_str(), saved ? kDoneIcon : kSaveIcon, 2.5f);
         }
 
         void SaveAll()
@@ -254,6 +270,7 @@ namespace
             all.resize(Game::PlayerList(all.data(), 512));
             return all;
         }
+        static bool ReadImpl(uintptr_t impl, Game::SkinImage& out) { return Game::ReadSkin(impl, out); }
         static bool Read(const Player& p, Game::SkinImage& out)
         {
             // The entry may be gone since the last poll: only one that is still listed is read.
@@ -269,9 +286,10 @@ namespace
                 all.push_back({{i, i}, i == 1 ? "\xC2\xA7" "6[VIP] \xC2\xA7" "fA/B:c\nline" : i == 2 ? "Con" : "Player " + std::to_string(i), i, 0, 0, i});
             return all;
         }
-        static bool Read(const Player& p, Game::SkinImage& out)
+        static bool Read(const Player& p, Game::SkinImage& out) { return ReadImpl(p.impl, out); }
+        static bool ReadImpl(uintptr_t impl, Game::SkinImage& out)
         {
-            const unsigned i = static_cast<unsigned>(p.impl), h = i == 3 ? 32 : 64;
+            const unsigned i = static_cast<unsigned>(impl), h = i == 3 ? 32 : 64;
             out = {"id", i == 4 ? "geometry.persona_1" : i == 5 ? "geometry.humanoid.customSlim" : "geometry.humanoid.custom", {}, 64, h, 64, h};
             for (unsigned k = 0; k < 64 * h; ++k)
                 for (const unsigned c : {k % 64 * 4, k / 64 * 4, i * 20, k % 7 ? 255u : 0u}) out.rgba += static_cast<char>(c);

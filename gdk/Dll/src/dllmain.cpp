@@ -22,6 +22,7 @@
 #include "build.h"
 #include "config.h"
 #include "blur.h"
+#include "packcover.h"
 #include "modules/render/pauselimit.h"
 #include "backdrop.h"
 #include "icons.h"
@@ -29,6 +30,8 @@
 #include "state.h"
 #include "paths.h"
 #include "discord.h"
+#include "graphicsapi.h"
+#include "lag.h"
 #include "watchdog.h"
 #include "gameinput.h"
 #include "uitree.h"
@@ -239,6 +242,7 @@ namespace
             if (SUCCEEDED(hr)) hr = g_context->QueryInterface(IID_PPV_ARGS(&g_context1));
             if (SUCCEEDED(hr)) hr = device1->CreateDeviceContextState(flags, &level, 1, D3D11_SDK_VERSION, __uuidof(ID3D11Device), nullptr, &g_ownState);
             if (device1) device1->Release();
+            GraphicsApi::on11 = true;
             Log("renderer: D3D11 swap chain, own state %08lX", hr);
             if (g_ownState) World11::Install(g_device, g_context, &WorldPass11); // else the finished frame is blurred
         }
@@ -446,12 +450,14 @@ namespace
                 // Also "World only" when this frame's world had no pass (its place is looked up, a screen is open): the colors would flash.
                 if (const float amount = MotionBlur::saturation; amount != 1.f && !g_saturated) MotionBlur::Saturate(g_device, g_context, b.tex, amount);
                 g_saturated = false;
+                PackCover::Render(g_device, g_context, b.tex, b.rtv);
 
                 Menu::PollInput(g_hwnd, g_width, g_height);
                 ImGui_ImplDX11_NewFrame();
                 ImGui::NewFrame();
                 Doll::NewFrame();
                 Menu::Draw();
+                PackCover::Label();
                 ImGui::Render();
                 Backdrop::Apply(g_device, g_context, b.tex, b.rtv, Menu::BackdropBlur()); // frosted glass behind the menu
                 g_context->OMSetRenderTargets(1, &b.rtv, nullptr);
@@ -924,6 +930,9 @@ namespace
         Log("hooks installed");
         Watchdog::Start();
         Discord::Start();
+#ifdef CLAWZ_DEV
+        Lag::Start();
+#endif
 
         // The injector asks a running copy to unload by creating clawz.unload in the data folder.
         const std::wstring unloadFlag = Paths::DirW() + L"clawz.unload";
@@ -939,6 +948,9 @@ namespace
         WaitForSingleObject(g_modulesOff, INFINITE);
         UiTree::WaitHudRestored();
         Discord::Shutdown();
+#ifdef CLAWZ_DEV
+        Lag::Shutdown();
+#endif
         Watchdog::Shutdown();
         Game::Shutdown();
         Platform::Uninstall();

@@ -2,6 +2,7 @@
 // cards, key hints) and the inspector (selected module: preview, settings, keybind, reset). The
 // Settings and Configs tabs use the grid and inspector area as one page.
 #include "ui.h"
+#include "version.h"
 
 namespace Ui
 {
@@ -94,7 +95,7 @@ namespace Ui
         Module* FirstOf(int tab)
         {
             for (Module* m : Modules::All())
-                if (tab == kPinnedTab ? m->pinned : static_cast<int>(m->category) == tab) return m;
+                if (!m->internal && (tab == kPinnedTab ? m->pinned : static_cast<int>(m->category) == tab)) return m;
             return nullptr;
         }
 
@@ -150,7 +151,7 @@ namespace Ui
             {
                 int on = 0, total = 0;
                 for (Module* m : Modules::All())
-                    if (static_cast<int>(m->category) == i) ++total, on += m->enabled;
+                    if (!m->internal && static_cast<int>(m->category) == i) ++total, on += m->enabled;
                 snprintf(count, sizeof count, "%d/%d", on, total);
                 if (NavItem(dl, {x, rowY(i)}, w, i, kCategoryIcons[i], Modules::CategoryName(static_cast<Category>(i)), count)) OpenTab(i);
             }
@@ -621,11 +622,12 @@ namespace Ui
         if (wide || !windowLayout) s_moduleWindow = false;
         State::menuCenterX = center.x;
         State::menuCenterY = center.y;
-        if (s_tab != kSettingsTab) s_keybindsOpen = false;
-        State::escapeInMenu = (windowLayout && s_moduleWindow) || s_keybindsOpen;
+        if (wide) s_crosshairOpen = false;
+        if (s_tab != kSettingsTab) s_keybindsOpen = s_visibilityOpen = false;
+        State::escapeInMenu = (windowLayout && s_moduleWindow) || s_keybindsOpen || s_visibilityOpen || s_crosshairOpen;
         if (State::escapeInMenu && !State::bindingKey && !State::textInput && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) // typing: Esc only leaves the field
         {
-            if (s_keybindsOpen) s_keybindsOpen = false;
+            if (s_keybindsOpen || s_visibilityOpen || s_crosshairOpen) s_keybindsOpen = s_visibilityOpen = s_crosshairOpen = false;
             else s_moduleWindow = false, s_picker = nullptr;
         }
 
@@ -659,7 +661,7 @@ namespace Ui
                 const bool match = searching ? ContainsNoCase(m->name, s_search) || ContainsNoCase(m->description, s_search)
                                    : s_tab == kPinnedTab ? m->pinned
                                                          : static_cast<int>(m->category) == s_tab;
-                if (match && (!s_onlyEnabled || m->enabled || m == s_editing)) list.push_back(m);
+                if (match && !m->internal && (!s_onlyEnabled || m->enabled || m == s_editing)) list.push_back(m);
             }
             if (!list.empty() && !InList(list, s_editing)) s_editing = list.front();
             else if (list.empty() && !searching) s_editing = nullptr;
@@ -672,6 +674,12 @@ namespace Ui
         ImGui::End();
         if (windowLayout) PreviewDock(wp, size, center, uiScale, alpha);
         KeybindsWindow(wp, size, alpha);
+#if CLAWZ_HUD_PLACES
+        HudVisibilityWindow(wp, size, alpha);
+#endif
+#if CLAWZ_CROSSHAIR_EDITOR
+        CrosshairEditorWindow(wp, size, alpha);
+#endif
         ImGui::PopFont();
         ImGui::PopStyleVar();
 

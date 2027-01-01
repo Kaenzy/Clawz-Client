@@ -65,7 +65,7 @@ namespace
         {
             const uintptr_t self = Game::LocalPlayer();
             // Your own box only when the camera is outside it (third person).
-            const bool firstPerson = Camera::forcePerspective < 0 ? Camera::Perspective() == 0 : Camera::forcePerspective == 0;
+            const bool firstPerson = !Camera::ThirdPerson();
             for (const uintptr_t e : World::Actors())
             {
                 if (e == self && firstPerson) continue;

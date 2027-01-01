@@ -6,6 +6,10 @@
   python gdk/tools/hosttest.py <version> waypoints [shots dir] the waypoint editor: add by coordinates, rename, delete, by mouse and keyboard
   python gdk/tools/hosttest.py <version> discord               the Discord status, against a pipe of its own
   python gdk/tools/hosttest.py <version> menukey               the menu key does not open the menu while typing in the game
+  python gdk/tools/hosttest.py <version> centermouse           Center Mouse: only when the game lets go of the mouse, never the real one
+  python gdk/tools/hosttest.py <version> snaplook              Snaplook: the view while its key is held, with Freelook, in the chat, switched off
+  python gdk/tools/hosttest.py <version> visibility            HUD Visibility: every place, exceptions, the hide key, saved configs, what is really drawn
+  python gdk/tools/hosttest.py <version> crosshair [<dir>]     the pixel editor: every tool with real clicks, saving, configs, what is drawn in the world
   python gdk/tools/hosttest.py <version> skins [<dir>]         Skin Stealer: its list (made up players), wearing, taking off, the saved files
   python gdk/tools/hosttest.py <version> texthotkeys [<dir>]   Text Hotkeys: its editor, its file, what the keys send
   python gdk/tools/hosttest.py <version> unlock                Unlock FPS replaces the swap chain: picture, resizes, the game's next chain, unload
@@ -341,6 +345,248 @@ def menukey():
     return bad or code
 
 
+def centermouse():
+    """The mouse goes to the middle once when the game lets go of it, not when it takes it, and not with the module off."""
+    host, bad = Host(), 0
+
+    def check(what, page, want):
+        nonlocal bad
+        before = host.log().count("mouse to the middle")
+        host.page(page, 0.3)
+        got = host.log().count("mouse to the middle") - before
+        bad += got != want
+        print(f"{'ok ' if got == want else 'BAD'} {what:34} {got}", flush=True)
+    host.page("grab:1", 0.3), check("off: a screen opens", "grab:0", 0)
+    host.page("set:Center Mouse/Enabled=1", 0.3)
+    check("on: back to the world", "grab:1", 0)
+    check("a screen opens", "grab:0", 1)
+    check("another screen after it", "grab:0", 0)
+    host.page("grab:1", 0.3), check("the next one", "grab:0", 1)
+    host.page("grab:1", 0.3), host.page("set:Center Mouse/Enabled=0", 0.3), check("off again", "grab:0", 0)
+    code = host.close()
+    print(f"exit {code}; {'ALL OK' if not bad and not code else str(bad) + ' BAD'}")
+    return bad or code
+
+
+def crosshair(out=None):
+    host, bad = Host(), 0
+    mouse = window_mouse(host)
+    if out:
+        os.makedirs(out, exist_ok=True)
+
+    def check(what, got, want):
+        nonlocal bad
+        bad += got != want
+        print(f"{'ok ' if got == want else 'BAD'} {what:34} {got if got == want else f'{got}, not {want}'}", flush=True)
+
+    def state():
+        """Canvas place and the picture as {(x, y): color}, from the middle."""
+        host.page("crosshairpixels", 0.15)
+        x, y, cell, size, colors, code = re.findall(r"crosshair: canvas (\d+) (\d+) pixel (\d+), (\d+);([^;]*);(\S+)", host.log())[-1]
+        size, colors, cells = int(size), colors.split(","), []
+        for count, c in re.findall(r"(\d*)(\D)", code):
+            cells += [None if c == "." else colors["abcdefghijklmnopqrstuvwxyz".index(c)]] * int(count or 1)
+        return int(x), int(y), int(cell), size, {(i % size - size // 2, i // size - size // 2): c for i, c in enumerate(cells) if c}
+
+    def drag(points, right=False):
+        x, y, cell, size, _ = state()
+        px = [(x + (a + size // 2) * cell + cell // 2, y + (b + size // 2) * cell + cell // 2) for a, b in points]
+        mouse(0x200, *px[0]), mouse(0x200, *px[0]), mouse(0x204 if right else 0x201, *px[0])
+        for q in px[1:]:
+            time.sleep(0.1), mouse(0x200, *q)
+        time.sleep(0.1), mouse(0x205 if right else 0x202, *px[-1])
+        time.sleep(0.2)
+
+    def click(x, y):
+        mouse(0x200, x, y), mouse(0x200, x, y), mouse(0x201, x, y), mouse(0x202, x, y)
+        time.sleep(0.3)
+    white, cross = "FFFFFFFF", {(a * s, 0) for a in range(2, 6) for s in (1, -1)} | {(0, a * s) for a in range(2, 6) for s in (1, -1)}
+    host.page("set:Custom Crosshair/Enabled=1"), host.page("set:Custom Crosshair/Style=5"), host.page("Custom Crosshair", 0.5), host.page("crosshairedit", 0.6)
+    if out:
+        host.shot(os.path.join(out, "editor.png"))
+    x, y, cell, size, pic = state()
+    check("a cross to begin with", (size, set(pic)), (15, cross))
+    side = size * cell
+    undo, clear = (x + side // 4, y + side + 28), (x + side * 3 // 4, y + side + 28)
+    click(*clear), check("clear", state()[4], {})
+    click(*undo), check("undo", set(state()[4]), cross)
+    click(*clear), drag([(-3, -3)]), check("one pixel", state()[4], {(-3, -3): white})
+    drag([(-3, -3), (3, 3)]), check("a fast stroke has no holes", set(state()[4]), {(i, i) for i in range(-3, 4)})
+    drag([(0, 0)], right=True), check("right click erases", (0, 0) in state()[4], False)
+    click(*undo), check("undo a stroke", (0, 0) in state()[4], True)
+
+    # The column beside the canvas (menu at its normal size).
+    tool, color, mirror, canvas, start = 449, 488, 527, 567, 607
+    click(*clear), click(1273, mirror), drag([(2, 3)]), check("mirror: sides", set(state()[4]), {(2, 3), (-2, 3)})
+    click(1343, mirror), drag([(2, 3)]), check("mirror: all", set(state()[4]), {(a, b) for a in (2, -2) for b in (3, -3)})
+    click(1204, mirror), click(1300, start)
+    ring = set(state()[4])
+    check("start with a circle", (len(ring) > 20, {(-a, b) for a, b in ring} == ring, (0, 0) in ring), (True, True, False))
+    click(1189, color), click(1343, tool), drag([(0, 0)])
+    pic = state()[4]
+    check("fill stays inside", (pic.get((0, 0)) not in (None, white), (7, 7) in pic, {pic[p] for p in ring}), (True, False, {white}))
+    click(1274, tool), drag([(0, 0)]), check("erase tool", (0, 0) in state()[4], False)
+    before = state()[4]
+    click(1343, canvas), check("bigger canvas", (state()[3], state()[4] == before), (31, True))
+    if out:
+        host.shot(os.path.join(out, "canvas31.png"))
+    drag([(15, 15), (15, 14)], right=True), click(1204, tool), drag([(-15, -15)]), check("corner", (-15, -15) in state()[4], True)
+    click(1204, canvas), check("smaller canvas cuts", (state()[3], state()[4] == before), (15, True))
+    click(*undo), check("undo brings it back", (state()[3], (-15, -15) in state()[4]), (31, True))
+    click(1369, color)  # the own color
+    if out:
+        host.shot(os.path.join(out, "picker.png"))
+    click(1369, color), click(1204, canvas), click(1159, color), click(*clear), drag([(-3, -3), (3, 3)])
+    white = "FFF8F3F3"  # the palette's
+    host.page("press:27", 0.6)
+    if out:
+        host.shot(os.path.join(out, "closed.png"))
+
+    host.page("close", 0.3)
+    host.page("cfgsave:diagonal", 0.4)
+    saved = re.findall(r"x:pixels=(\S+)", open(os.path.join(host.dir, "configs", "diagonal.cfg"), encoding="utf-8").read())
+    check("saved as one value", len(saved), 1)
+
+    # In the world: a red and white picture through a config, drawn pixel by pixel around the middle.
+    path = os.path.join(host.dir, "configs", "two.cfg")
+    text = open(os.path.join(host.dir, "configs", "diagonal.cfg"), encoding="utf-8").read()
+    rows = ["15."] * 7 + ["5.5a5b"] + ["15."] * 7  # middle row: 5 white, 5 red from the middle on
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(re.sub(r"x:pixels=\S+", "x:pixels=15;FFFFFFFF,FF0000FF;" + "".join(rows), text))
+    host.page("cfgload:two", 0.4)
+    check("from a config", [state()[4].get((a, 0)) for a in (-3, -2, 2, 3, 7)], [None, "FFFFFFFF", "FFFFFFFF", "FF0000FF", "FF0000FF"])
+    host.page("set:Custom Crosshair/Outline=0"), host.page("set:Custom Crosshair/Pixel size=4"), host.mode("noui", 0), host.page("inworld", 0.4)
+    shot = host.shot(os.path.join(out, "world.png") if out else None)
+    h, w, _ = shot.shape
+    at = lambda a: tuple(int(v) for v in shot[h // 2, w // 2 + a * 4])
+    check("drawn in the world", [at(0), at(2), at(3), at(7)], [(255, 255, 255)] * 2 + [(255, 0, 0)] * 2)
+    check("nothing beside it", at(-3) in ((255, 255, 255), (255, 0, 0)), False)
+    host.page("set:Custom Crosshair/Mode=1"), host.page("set:Custom Crosshair/Outline=1", 0.5)
+    if out:
+        host.shot(os.path.join(out, "dynamic.png"))
+    # The longest line there can be: every pixel another color than the last, 52 colors.
+    letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    long = "31;" + ",".join(f"FF0000{i:02X}" for i in range(52)) + ";" + "".join(letters[i % 52] for i in range(961))
+    full = os.path.join(host.dir, "configs", "full.cfg")
+    with open(full, "w", encoding="utf-8") as f:
+        f.write(re.sub(r"x:pixels=\S+", "x:pixels=" + long, text))
+    host.page("cfgload:full", 0.4), host.page("cfgsave:full2", 0.4)
+    again = re.findall(r"x:pixels=(\S+)", open(os.path.join(host.dir, "configs", "full2.cfg"), encoding="utf-8").read())
+    check("a full 31 x 31 picture", again == [long], True)
+    host.page("cfgload:diagonal", 0.3), check("another config", set(state()[4]), {(i, i) for i in range(-3, 4)})
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(re.sub(r"x:pixels=\S+\n", "", text))
+    host.page("cfgload:two", 0.3), check("an older config keeps the drawing", set(state()[4]), {(i, i) for i in range(-3, 4)})
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(re.sub(r"x:pixels=\S+", "x:pixels=15;FFFFFFFF;900a", text))
+    host.page("cfgload:two", 0.3), check("a broken one too", set(state()[4]), {(i, i) for i in range(-3, 4)})
+    code = host.close()
+    print(f"exit {code}; {'ALL OK' if not bad and not code else str(bad) + ' BAD'}")
+    return bad or code
+
+
+def visibility():
+    """How visible HUD elements are in each place (0 chat, 1 inventory, 2 other screens, 3 main menu, 4 playing), by log and picture."""
+    host, bad = Host(), 0
+
+    def check(what, got, want):
+        nonlocal bad
+        bad += got != want
+        print(f"{'ok ' if got == want else 'BAD'} {what:44} {got}", flush=True)
+
+    def alphas(module, places=range(5)):
+        out = []
+        for place in places:
+            host.page(f"hudplace:{place}", 0.08), host.page(f"hudalpha:{module}", 0.08)
+            out.append(float(re.findall(r"hudalpha: ([\d.]+)", host.log())[-1]))
+        return out
+
+    def put(setting, value): host.page(f"set:HUD Visibility/{setting}={value}", 0.05)
+    host.page("close"), host.page("set:FPS Counter/Enabled=1"), host.page("set:Ping/Enabled=1")
+    check("by default", alphas("FPS Counter"), [1, 0, 0, 0, 1])
+    check("by default: Watermark", alphas("Watermark"), [1, 1, 1, 1, 1])
+    check("by default: Game Chat", alphas("Game Chat"), [1, 0, 0, 0, 1])
+    host.page("cfgsave:before", 0.3)
+    put("Chat", 2), put("Inventory and chests", 1), put("Main menu", 0)
+    check("chat off, inventory faded, main menu on", alphas("FPS Counter"), [0, 0.4, 0, 1, 1])
+    check("the same: Watermark", alphas("Watermark"), [0, 1, 1, 1, 1])
+    put("Ping: Chat", 1), put("Ping: Inventory and chests", 3), put("Ping: Pause menu and other screens", 2), put("Faded opacity", 70)
+    check("Ping on its own", alphas("Ping"), [1, 0, 0.7, 1, 1])
+    check("the others as before", alphas("FPS Counter"), [0, 0.7, 0, 1, 1])
+
+    # What is drawn: the watermark's corner, against the picture without it.
+    def corner(place):
+        host.page(f"hudplace:{place}", 0.3)
+        return host.shot()[10:55, 10:310].astype(float)
+    host.mode("noui", 0)
+    for m in ("FPS Counter", "Ping"):
+        host.page(f"set:{m}/Enabled=0")
+    full, none = corner(4), corner(0)
+    put("Watermark: Chat", 2), put("Faded opacity", 40)
+    share = np.abs(corner(0) - none).sum() / max(np.abs(full - none).sum(), 1)
+    print(f"faded watermark: {share:.2f} of the full one's difference", flush=True)
+    check("drawn faded", bool(np.abs(full - none).mean() > 5 and 0.3 < share < 0.5), True)
+
+    host.page("cfgsave:after", 0.3), host.page("cfgload:before", 0.3)
+    check("an older config: all as it was", [alphas("FPS Counter"), alphas("Ping")], [[1, 0, 0, 0, 1]] * 2)
+    host.page("cfgload:after", 0.3)
+    check("the config with it", alphas("Ping"), [1, 0, 0.4, 1, 1])
+    host.page("toggle:HUD Visibility"), host.page("set:HUD Visibility/Enabled=0")
+    check("can't be switched off", alphas("FPS Counter", [0]), [0])
+
+    put("Hide HUD key", 72), host.page("hudplace:4"), host.page("inworld", 0.2), host.page("press:72", 0.3)
+    check("hide key", alphas("Watermark", [4]) + alphas("FPS Counter", [4]), [0, 0])
+    host.page("cursor", 0.1), host.page("press:72", 0.3)
+    check("typed in the chat: nothing", alphas("FPS Counter", [4]), [0])
+    host.page("inworld", 0.1), host.page("press:72", 0.3)
+    check("hide key again", alphas("FPS Counter", [4]), [1])
+    mouse = window_mouse(host)  # the windows over the panel: their own buttons, and a click beside them
+    for page, name in (("hudvis", "HUD Visibility"), ("keybinds", "Keybinds")):
+        def shown():
+            return host.shot()[230:255, 700:830].max() > 200  # its title
+        for how, x, y in (("X", 1196, 244), ("click beside it", 500, 600)):
+            host.page("hudvis" if page == "hudvis" else "keybinds", 0.6)
+            before = shown()
+            mouse(0x200, x, y), mouse(0x200, x, y), mouse(0x201, x, y), mouse(0x202, x, y)
+            time.sleep(0.6)
+            check(f"{name}: closed by {how}", [bool(before), bool(shown())], [True, False])
+    host.page("close", 0.4)
+    host.page("inworld", 0.1), host.page("press:72", 0.3), put("Hide HUD key", 0), time.sleep(0.2)
+    check("key removed while hidden", alphas("FPS Counter", [4]), [1])
+    time.sleep(2.5)
+    cfg = host.text("clawz.cfg")
+    check("saved", "set:Ping: Chat=1|c:Show" in cfg and "set:Chat=2|c:Hide" in cfg, True)
+    code = host.close()
+    print(f"exit {code}; {'ALL OK' if not bad and not code else str(bad) + ' BAD'}")
+    return bad or code
+
+
+def snaplook():
+    """The view that is shown (0 first person, 1 back, 2 front) while Snaplook's key is held."""
+    host, bad = Host(), 0
+
+    def check(what, pages, want):
+        nonlocal bad
+        for p in pages:
+            host.page(p, 0.25)
+        host.page("view", 0.25)
+        got = int(re.findall(r"view: (\d)", host.log())[-1])
+        bad += got != want
+        print(f"{'ok ' if got == want else 'BAD'} {what:34} {got}", flush=True)
+    check("off, key held", ["close", "inworld", "keydown:88"], 0)
+    check("on, key held", ["keyup:88", "set:Snaplook/Enabled=1", "inworld", "keydown:88"], 2)
+    check("let go", ["keyup:88"], 0)
+    check("Freelook alone", ["set:Freelook/Enabled=1", "inworld", "keydown:86"], 1)
+    check("both", ["keydown:88"], 2)
+    check("Freelook goes on", ["keyup:88"], 1)
+    check("none", ["keyup:86"], 0)
+    check("typing in the chat", ["cursor", "keydown:88"], 0)
+    check("switched off while held", ["inworld", "set:Snaplook/Enabled=0"], 0)
+    code = host.close()
+    print(f"exit {code}; {'ALL OK' if not bad and not code else str(bad) + ' BAD'}")
+    return bad or code
+
+
 def mousekeys(out=None):
     """Keybinds on the middle and side buttons: choosing them in the menu, what they do in the world, the menu key."""
     host, bad = Host(), 0
@@ -484,6 +730,7 @@ def skins(out=None):
     host.page("Skin Stealer", 1.6)  # four skins are read per poll
     check("list", said(), [])
     click(1300, 505), check("wear", said(), ['wear "[VIP] A/B:c"'])
+    click(1371, 360), check("save the worn", files(), ["[VIP] A_B_c.png"])
     click(1426, 360), check("take off", said()[1:], ["own skin"])
     click(1470, 508), check("save", files(), ["[VIP] A_B_c.png"])
     click(1352, 397), check("save all", len(files()), 13)  # 12 pictures and the model of the 3D one
@@ -806,6 +1053,25 @@ def world():
     return bad
 
 
+def directx():
+    """The DirectX version: what it writes for the launcher, and that the launcher's other lines stay."""
+    host, bad = Host(), 0
+    cfg = os.path.join(host.dir, "..", "launcher.cfg")
+    host.page("tab:6", 0.5)
+    for before, cmd, want in ((None, "11", ["directx=11"]), ("version=1.26.71.1\r\nsync=1\r\n", "12", ["version=1.26.71.1", "sync=1", "directx=12"]),
+                              ("directx=11\r\ndiscord=0\r\n", "0", ["discord=0"]), ("directx=11\r\ndiscord=0\r\n", "12", ["discord=0", "directx=12"])):
+        if before is not None:
+            open(cfg, "w", newline="").write(before)
+        host.page("directx:" + cmd, 0.4)
+        got = open(cfg).read().split()
+        bad += got != want
+        print("ok " if got == want else "BAD", repr(before), cmd, "->", got)
+    code = host.close()
+    bad += code != 0
+    print(f"exit {code}; {'ALL OK' if not bad else str(bad) + ' BAD'}")
+    return bad
+
+
 def shots(out, items):
     os.makedirs(out, exist_ok=True)
     host = Host()
@@ -900,6 +1166,16 @@ if __name__ == "__main__":
         sys.exit(keystrokes(*sys.argv[2:]))
     if sys.argv[1] == "mousekeys":
         sys.exit(mousekeys(*sys.argv[2:]))
+    if sys.argv[1] == "directx":
+        sys.exit(directx())
+    if sys.argv[1] == "centermouse":
+        sys.exit(centermouse())
+    if sys.argv[1] == "snaplook":
+        sys.exit(snaplook())
+    if sys.argv[1] == "visibility":
+        sys.exit(visibility())
+    if sys.argv[1] == "crosshair":
+        sys.exit(crosshair(*sys.argv[2:]))
     if sys.argv[1] == "menukey":
         sys.exit(menukey())
     if sys.argv[1] == "discord":

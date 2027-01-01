@@ -8,6 +8,12 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (e.Args is [var file] && PackImport.IsPack(file)) // double-clicked; also while a launcher window is open
+        {
+            PackImport.Open(file);
+            Shutdown();
+            return;
+        }
         if (e.Args is ["--release", var folder]) Catalog.Folder = System.IO.Path.GetFullPath(folder);
         if (e.Args is ["--collect", var id] && int.TryParse(id, out int pid))
         {

@@ -227,5 +227,16 @@ namespace Sigs
     inline constexpr int kNameTagOwnPlayerJump = 11;
     // HudScreenController's "#slot_selected" binding: cmp ebx,[rbp+selected slot]; sete al; ... (Hotbar Animations patches the compare)
     inline constexpr Def HotbarSelected{"hotbar selected slot", "3B 9D A4 03 00 00 0F 94 C0 80 BD A0 03 00 00 00 0F 94 C1 20 C1 88 8D F0 03 00 00"};
+    // UIAnimationComponent::_tickUIAnim(component, UIAnim*, new animations, seconds)
+    inline constexpr Def TickUiAnim{"UIAnimationComponent::_tickUIAnim",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC E8 00 00 00 48 8D AC 24 80 00 00 00 44 0F 29 45 50 0F 29 7D 40 0F 29 75 30 48 C7 45 28 FE FF FF FF 0F 28 D3 4D 89 C5"};
+    // void LegacyClientNetworkHandler::handle(this, const NetworkIdentifier&, const ContainerOpenPacket& / ContainerClosePacket&)
+    inline constexpr Def HandleContainerOpen{"LegacyClientNetworkHandler::handle(ContainerOpenPacket)",
+        "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC E8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 60 FE FF FF FF 4C 89 C6 48 89 D7 48 89 CB 48 8B 49 60"};
+    inline constexpr Def HandleContainerClose{"LegacyClientNetworkHandler::handle(ContainerClosePacket)",
+        "55 41 57 41 56 41 54 56 57 53 48 81 EC A0 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 18 FE FF FF FF 4C 89 C6 48 89 CB 48 8B 49 60"};
+    // void LoopbackPacketSender::sendToServer(this, Packet&)
+    inline constexpr Def SendToServer{"LoopbackPacketSender::sendToServer",
+        "41 57 41 56 41 54 56 57 55 53 48 81 EC 90 01 00 00 48 89 D6 48 8B 05 ? ? ? ?"};
     inline constexpr uint8_t kHotbarSelectedCompare[6] = {0x3B, 0x9D, 0xA4, 0x03, 0x00, 0x00};
 }

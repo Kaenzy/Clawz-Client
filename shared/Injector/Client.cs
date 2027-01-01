@@ -21,6 +21,9 @@ internal sealed class Client
     public required string FileVersion { get; init; }
     /// <summary>A GDK game (a normal Win32 program), else UWP.</summary>
     public required bool Gdk { get; init; }
+    /// <summary>GDK: where the game gives Direct3D 11 its points when it picks a renderer (hex, from the start of the exe), for choosing
+    /// the DirectX version (DirectX.cs). Empty = can't.</summary>
+    public string RendererChoice { get; init; } = "";
 
     /// <summary>The client's own version, where its DLL is and what it has to be. Empty for the one inside this program.</summary>
     public string Version { get; init; } = "";

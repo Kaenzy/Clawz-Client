@@ -13,5 +13,9 @@ namespace Platform
     void Uninstall();        // puts the window procedure back (MinHook hooks go with MH_ALL_HOOKS)
     void RequestMenuMode(bool open); // any thread: applied on the window thread
     HWND Window();
+    void SetCenterMouse(bool on); // a screen the game opens starts with the mouse in the middle
+#ifdef CLAWZ_HOST
+    void TestGrab(bool grabbed); // as if the game took / let go of the mouse
+#endif
     void SetNoPause(bool on); // debug: hide focus loss from the game (it pauses singleplayer on it)
 }

@@ -13,6 +13,8 @@ for path in glob.glob("*/client.json"):
     data = open(os.path.join(folder, "bin", dll), "rb").read()
     if b"clawz.page" in data or "clawz.page".encode("utf-16-le") in data:
         raise SystemExit(dll + " is a development build: run release.bat")
+    if any(marker in data for marker in (b'ClawzAddonLoad', b'Open add-ons folder', b'Add-ons\0')):
+        raise SystemExit(dll + ' includes development add-ons')
     shutil.copyfile(os.path.join(folder, "bin", dll), os.path.join("release", dll))
     client |= {"version": open(os.path.join(folder, "version.txt")).read().strip(), "url": URL + tag + "/" + dll, "sha256": hashlib.sha256(data).hexdigest()}
     clients.append(client)

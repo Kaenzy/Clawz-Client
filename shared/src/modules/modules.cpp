@@ -2,6 +2,7 @@
 #include "config.h"
 #include "menu.h"
 #include "theme.h"
+#include "ui.h"
 #include "state.h"
 #include "imgui.h"
 #include <windows.h>
@@ -114,6 +115,7 @@ namespace Modules
 
     void SetEnabled(Module& m, bool on)
     {
+        if (m.internal) return;
         if (!on) m.enableWhenFound = false;
         if (on && !m.available) { m.enableWhenFound = true; return; }
         if (m.enabled == on) return;
@@ -173,16 +175,17 @@ namespace Modules
     void DrawHud(bool preview)
     {
         s_worldActive = s_worldDrawn;
-        // HUD elements belong into a world and under the game's screens, like its own HUD; only the watermark stays.
-        const bool covered = !preview && HudHidden();
         s_worldDrawn = false;
         ImDrawList* dl = ImGui::GetBackgroundDrawList();
         const ImVec2 display = ImGui::GetIO().DisplaySize;
         float autoY = Theme::HudTop(); // elements never placed by the user stack under the watermark
         for (Module* m : s_modules)
         {
-            if (!m->enabled || (covered && strcmp(m->name, "Watermark"))) continue;
+            const float alpha = preview ? 1.f : HudAlpha(*m);
+            if (!m->enabled || alpha <= 0.f) continue;
+            const int overlay = dl->VtxBuffer.Size;
             m->OnOverlay(dl);
+            if (alpha < 1.f) Ui::FadeVerts(dl, overlay, alpha);
             if (!m->hud) continue;
             const bool placed = m->hudX >= 0.f;
             ImVec2 pos;
@@ -234,6 +237,7 @@ namespace Modules
                     v = {pos.x + (v.x - pos.x) * sx, pos.y + (v.y - pos.y) * sc};
                 }
             }
+            if (alpha < 1.f) Ui::FadeVerts(dl, vtx, alpha);
             m->hudSize = {size.x * sx, size.y * sc};
             if (stacked && m->hudSize.y > 0.f) autoY += m->hudSize.y + 6.f;
         }

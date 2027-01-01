@@ -3,6 +3,7 @@
 #include "uidraw.h"
 #include "common.h"
 #include "sigs.h"
+#include <algorithm>
 #include <mutex>
 #include <set>
 #include <atomic>
@@ -18,8 +19,17 @@ namespace
     // A game screen other than these overlays covers the HUD.
     std::atomic<ULONGLONG> s_screenAt = 0;
     std::atomic<bool> s_screenOpen = false;
-    std::atomic<bool> s_pauseOpen = false;
-    bool s_screenInPass = false, s_pauseInPass = false;
+    // The screens built on common.inventory_screen_common; the touch layouts have "_pocket" behind the name.
+    constexpr std::string_view kContainers[] = {
+        "inventory_screen", "crafting_screen", "small_chest_screen", "large_chest_screen", "ender_chest_screen", "shulker_box_screen",
+        "barrel_screen", "furnace_screen", "blast_furnace_screen", "smoker_screen", "brewing_stand_screen", "anvil_screen",
+        "enchanting_screen", "beacon_screen", "cartography_screen", "grindstone_screen", "horse_screen", "loom_screen", "hopper_screen",
+        "dispenser_screen", "dropper_screen", "crafter_screen", "smithing_table_screen", "smithing_table_2_screen", "stonecutter_screen",
+        "trade_screen", "trade_2_screen", "virtual_container_screen"};
+
+    std::atomic<bool> s_pauseOpen = false, s_containerOpen = false, s_chatOpen = false;
+    std::atomic<ULONGLONG> s_chatAt = 0;
+    bool s_screenInPass = false, s_pauseInPass = false, s_otherInPass = false, s_chatInPass = false;
     int s_cleanPasses = 0;
     void NoteScreen(const std::string& name)
     {
@@ -27,6 +37,8 @@ namespace
         if (!kOverlays.count(name) && name.find("hud") == std::string::npos)
         {
             s_screenAt = GetTickCount64();
+            if (!UiTree::IsContainer(name)) s_containerOpen = false, s_otherInPass = true; // one over an inventory counts
+            else if (!s_screenOpen) s_containerOpen = true;
             s_screenOpen = s_screenInPass = true;
             if (name == "pause_screen") s_pauseOpen = s_pauseInPass = true;
             s_cleanPasses = 0;
@@ -35,8 +47,11 @@ namespace
         {
             if (!s_screenInPass && ++s_cleanPasses >= 2) s_screenOpen = false;
             if (!s_pauseInPass) s_pauseOpen = false;
-            s_screenInPass = s_pauseInPass = false;
+            if (s_screenInPass) s_containerOpen = !s_otherInPass;
+            if (!s_chatInPass) s_chatOpen = false;
+            s_screenInPass = s_pauseInPass = s_otherInPass = s_chatInPass = false;
         }
+        else if (name == "chat_screen") s_chatAt = GetTickCount64(), s_chatOpen = s_chatInPass = true;
         static std::set<std::string> seen;
         std::lock_guard<std::mutex> lock(s_lock);
         if (seen.insert(name).second) Log("uitree: screen '%s'", name.c_str());
@@ -287,6 +302,13 @@ namespace UiTree
         return s_hudModel.lock();
     }
     bool GameScreenOpen() { return s_screenOpen && GetTickCount64() - s_screenAt < 1000; }
+    bool ContainerOpen() { return s_containerOpen && GameScreenOpen(); }
+    bool ChatOpen() { return s_chatOpen && GetTickCount64() - s_chatAt < 1000; }
+    bool IsContainer(std::string_view screen)
+    {
+        if (screen.ends_with("_pocket")) screen.remove_suffix(7);
+        return std::ranges::find(kContainers, screen) != std::end(kContainers);
+    }
     bool PauseScreenOpen() { return pretendPaused || (s_pauseOpen && GameScreenOpen()); }
     void AddDrawFilter(const DrawFilter& filter)
     {

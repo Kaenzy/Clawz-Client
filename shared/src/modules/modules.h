@@ -142,6 +142,7 @@ public:
         }
     }
 
+    bool internal = false; // part of the client: always on, no card; only its settings are used
     bool listed = true; // shown in the on-screen module list when enabled
     bool pinned = false; // shown in the menu's Pinned tab
 
@@ -239,7 +240,7 @@ namespace Modules
     // Supplied by each version (registry.cpp).
     void EngineFrame();    // after every module's OnFrame
     void EngineShutdown(); // after the modules are gone
-    bool HudHidden();      // no world (main menu), or a game screen is open that belongs above the HUD
+    float HudAlpha(const Module& m); // how visible m's HUD element and overlay are now, 0 = not drawn (main menu, game screens)
 
     // Memory helpers shared by modules.
     uint8_t* FindPattern(const char* signature);

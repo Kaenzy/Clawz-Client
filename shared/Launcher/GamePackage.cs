@@ -29,6 +29,7 @@ internal static class GamePackage
     private interface IActivationManager
     {
         void ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string id, [MarshalAs(UnmanagedType.LPWStr)] string? args, uint options, out uint pid);
+        void ActivateForFile([MarshalAs(UnmanagedType.LPWStr)] string id, IntPtr items, [MarshalAs(UnmanagedType.LPWStr)] string? verb, out uint pid);
     }
 
     /// <summary>Starts the registered game; the id of the process Windows started.</summary>
@@ -37,6 +38,31 @@ internal static class GamePackage
         var manager = (IActivationManager)new ActivationManager();
         try { manager.ActivateApplication(Family + "!" + app, null, 0, out uint pid); return pid; }
         finally { Marshal.ReleaseComObject(manager); }
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    private static extern void SHCreateItemFromParsingName(string path, IntPtr context, in Guid type, out IntPtr item);
+
+    [DllImport("shell32.dll", PreserveSig = false)]
+    private static extern void SHCreateShellItemArrayFromShellItem(IntPtr item, in Guid type, out IntPtr items);
+
+    /// <summary>Gives a file to the registered game, as Explorer does.</summary>
+    internal static void OpenFile(string file, string app)
+    {
+        IntPtr item = 0, items = 0;
+        var manager = (IActivationManager)new ActivationManager();
+        try
+        {
+            SHCreateItemFromParsingName(Path.GetFullPath(file), 0, new Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), out item); // IShellItem
+            SHCreateShellItemArrayFromShellItem(item, new Guid("B63EA76D-1F85-456F-A19C-48159EFA858B"), out items); // IShellItemArray
+            manager.ActivateForFile(Family + "!" + app, items, null, out _);
+        }
+        finally
+        {
+            if (items != 0) Marshal.Release(items);
+            if (item != 0) Marshal.Release(item);
+            Marshal.ReleaseComObject(manager);
+        }
     }
 
     /// <summary>Whether <paramref name="package"/> is the version registered in Windows. Only one can be; Bedrock Launcher switches.</summary>

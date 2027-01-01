@@ -3,10 +3,12 @@
 #include "ecs.h"
 #include "game.h"
 #include "offsets.h"
+#include "packethandler.h"
 #include "paths.h"
 #include "sigs.h"
 #include "skinmodel.h"
 #include "world.h"
+#include <algorithm>
 #include <memory>
 #include <mutex>
 
@@ -66,34 +68,7 @@ namespace
         Log("skinwear: the login carries the worn skin");
     }
 
-    // The client's packet handler: ClientInstance -> Minecraft -> GameSession -> its NetEventCallback. Known by its vtable, which holds
-    // the function for this packet, so the two offsets in between needn't be known.
-    uintptr_t Handler()
-    {
-        static uintptr_t s_session = 0, s_handler = 0; // offsets, once found
-        const uintptr_t client = Game::ClientInstance();
-        uintptr_t minecraft = 0;
-        if (!client || !Game::Read(client + Off::kMinecraft, minecraft) || !minecraft) return 0;
-        const auto check = [&](uintptr_t a, uintptr_t b) -> uintptr_t {
-            uintptr_t session = 0, handler = 0, vtable = 0, first = 0;
-            if (!Game::Read(minecraft + a, session) || session < 0x10000 || (session & 7) || !Game::Read(session + b, handler) || handler < 0x10000 ||
-                (handler & 7) || !Game::Read(handler, vtable) || vtable < Game::Base() || (vtable & 7))
-                return 0;
-            for (int i = 0; i < 400 && Game::Read(vtable + i * 8, first) && first > Game::Base(); ++i)
-                if (first == reinterpret_cast<uintptr_t>(s_handle)) return handler;
-            return 0;
-        };
-        if (s_session) return check(s_session, s_handler);
-        for (uintptr_t a = 0x80; a < 0x180; a += 8)
-            for (uintptr_t b = 0x30; b < 0x80; b += 8)
-                if (const uintptr_t h = check(a, b))
-                {
-                    s_session = a, s_handler = b;
-                    Log("skinwear: packet handler at Minecraft +0x%llx, +0x%llx", static_cast<unsigned long long>(a), static_cast<unsigned long long>(b));
-                    return h;
-                }
-        return 0;
-    }
+    uintptr_t Handler() { return PacketHandler(reinterpret_cast<void*>(s_handle)); }
 
     uintptr_t Sender()
     {
@@ -202,6 +177,38 @@ namespace
         return ok;
     }
 
+    // Players whose model is built again (Refresh), nearby ones first. A few per frame: a server can list hundreds.
+    struct Id { uint64_t uuid[2]; };
+    std::vector<Id> s_refresh; // game's thread only
+    size_t s_refreshed = 0;
+    void RefreshSome()
+    {
+        if (s_refresh.empty()) return;
+        static std::vector<Game::ListedPlayer> list(512);
+        const int n = Game::PlayerList(list.data(), 512);
+        const uintptr_t handler = Handler();
+        for (int left = 4; left && handler && !s_refresh.empty(); --left)
+        {
+            const Id id = s_refresh.back();
+            s_refresh.pop_back();
+            for (int i = 0; i < n; ++i)
+            {
+                if (memcmp(list[i].uuid, id.uuid, 16) || !list[i].skinImpl) continue;
+                const Skin skin = *reinterpret_cast<const Skin*>(list[i].skinRef);
+                alignas(16) uint8_t packet[0x100] = {};
+                s_ctor(packet);
+                memcpy(packet + kPacketUuid, id.uuid, 16);
+                Skin& in = *reinterpret_cast<Skin*>(packet + kPacketSkin);
+                in = skin;
+                s_refreshed += Guarded(packet, 0, handler, 0, skin);
+                in.reset();
+                break;
+            }
+        }
+        if (!handler) s_refresh.clear();
+        if (s_refresh.empty()) Log("skinwear: %zu player models built again", s_refreshed);
+    }
+
 #ifdef CLAWZ_DEV
     bool FillGuarded(void* json, const LoginSkin* skin)
     {
@@ -240,6 +247,7 @@ namespace
         if (player != s_player)
         {
             s_player = player;
+            s_refresh.clear();
             s_again = player && s_wornImpl ? GetTickCount64() + 1500 : 0, s_tries = 15;
         }
         if (!player) return;
@@ -254,6 +262,7 @@ namespace
             }
             if (worn && !Apply(worn, !carried) && --s_tries > 0) s_again = GetTickCount64() + 1000;
         }
+        RefreshSome();
         if (!s_any.exchange(false)) return;
         uintptr_t want;
         std::string name;
@@ -321,6 +330,7 @@ namespace SkinWear
     bool Install() { return true; }
     void Wear(uintptr_t impl, const std::string& name) { s_wornImpl = impl, s_name = name, s_result = 1, Log("skinwear: wear \"%s\"", name.c_str()); }
     void Restore() { s_wornImpl = 0, s_result = 1, Log("skinwear: own skin"); }
+    void Refresh() {}
 #else
     bool Install()
     {
@@ -337,6 +347,31 @@ namespace SkinWear
     {
         if (Worn()) Queue(0, {});
     }
+    void Refresh()
+    {
+        const uintptr_t self = Game::LocalPlayer();
+        if (!s_ctor || !s_handle || !s_update || !self) return;
+        s_refresh.clear(), s_refreshed = 0;
+        static std::vector<Game::ListedPlayer> list(512);
+        const int n = Game::PlayerList(list.data(), 512);
+        for (int i = 0; i < n; ++i)
+            if (list[i].skinImpl) s_refresh.push_back({{list[i].uuid[0], list[i].uuid[1]}});
+        uintptr_t near_[256]; // taken from the back: those in sight, the own player first of all
+        int m = World::Players(near_, 255);
+        near_[m++] = self;
+        for (int i = 0; i < m; ++i)
+        {
+            Id id;
+            if (!Uuid(near_[i], id.uuid)) continue;
+            const auto at = std::find_if(s_refresh.begin(), s_refresh.end(), [&](const Id& r) { return !memcmp(r.uuid, id.uuid, 16); });
+            if (at != s_refresh.end()) std::rotate(at, at + 1, s_refresh.end());
+        }
+        // Not every server lists the player themselves: then directly, as in Apply.
+        uint64_t own[2];
+        bool listed = false;
+        if (OwnUuid(own, listed) && !listed)
+            if (const Skin skin = Take(Game::LocalSkin())) Apply(skin, false);
+    }
 #endif
     bool Worn() { return s_wornImpl != 0; }
     uintptr_t WornSkin() { return s_wornImpl; }
@@ -344,6 +379,11 @@ namespace SkinWear
     {
         std::lock_guard lock(s_mutex);
         return s_name;
+    }
+    bool ReadWorn(const std::function<bool(uintptr_t impl)>& read)
+    {
+        std::lock_guard lock(s_mutex); // so it isn't let go of meanwhile
+        return s_wornImpl && read(s_wornImpl);
     }
     void WearDefault() { Wear(kDefault, "Default"); }
     void DumpLogin() { Wear(kDumpLogin, {}); }

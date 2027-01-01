@@ -61,7 +61,12 @@ internal static partial class Catalog
     internal static async Task<List<Client>> FetchAsync()
     {
         if (Client.Embedded() is Client inside) return [inside];
-        if (Folder != null) return Known();
+        if (Folder != null)
+        {
+            var local = Known();
+            if (local.Count == 0) throw new InvalidDataException("Local clients.json is missing or invalid. Run release.bat again.");
+            return local;
+        }
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         byte[] json = await Http.GetByteArrayAsync(ListUrl, limit.Token);
         var list = Read(json);
@@ -99,6 +104,22 @@ internal static partial class Catalog
     {
         if (client.Url.Length == 0)
             return Injector.UnpackEmbedded(client) ?? throw new InvalidOperationException("The client is missing from this file. Download the launcher again.");
+        if (Folder is string folder)
+        {
+            // Keep local tests separate from the published client and its offline fallback.
+            string source = Path.Combine(folder, client.Name + ".dll");
+            string local = Path.Combine(client.DataDir, "local", client.Name + ".dll");
+            return await Task.Run(() =>
+            {
+                if (HashOf(source) != client.Sha256)
+                    throw new InvalidOperationException($"Local {client.Name}.dll is missing or differs from clients.json. Rebuild the release.");
+                Directory.CreateDirectory(Path.GetDirectoryName(local)!);
+                File.Copy(source, local, overwrite: true);
+                if (HashOf(local) != client.Sha256)
+                    throw new InvalidOperationException("The local client copy failed verification.");
+                return local;
+            }, cancel);
+        }
         if (await Task.Run(() => HashOf(client.Dll), cancel) == client.Sha256) return client.Dll;
         string part = client.Dll + ".part";
         try
@@ -106,8 +127,7 @@ internal static partial class Catalog
             Directory.CreateDirectory(client.DataDir);
             for (bool again = false; ; again = true)
             {
-                if (Folder is string folder) File.Copy(Path.Combine(folder, Path.GetFileName(new Uri(client.Url).LocalPath)), part, overwrite: true);
-                else await DownloadAsync(client.Url, part, percent, cancel);
+                await DownloadAsync(client.Url, part, percent, cancel);
                 if (await HashOfDownloadAsync(part, cancel) == client.Sha256) break;
                 if (again) throw new InvalidOperationException("The download was damaged. Press Play to try again.");
                 // The list may be from before a new release: once more with the newest one.
@@ -130,7 +150,7 @@ internal static partial class Catalog
         }
     }
 
-    private const string Blocked = "Your antivirus seems to block Clawz. Allow the folder %LOCALAPPDATA%\\Clawz in it, then press Play again.";
+    private const string Blocked = "Your antivirus seems to block Clawz. Add %LOCALAPPDATA%\\Clawz to its exclusions.";
 
     // Access denied, gone right after the download, or Windows' own "contains a virus" (225) and "deleted because of a virus" (226).
     private static bool IsBlocked(Exception ex) => ex is UnauthorizedAccessException || ex is FileNotFoundException && Folder == null || ex is IOException && (ex.HResult & 0xFFFF) is 225 or 226;

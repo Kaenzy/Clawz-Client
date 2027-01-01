@@ -20,7 +20,7 @@ namespace Ui
             out.push_back({nullptr, nullptr, "Opens and closes the menu", "Menu"});
             for (Module* m : Modules::All())
             {
-                out.push_back({&m->key, m, m->holdKey ? (m->keyHint ? m->keyHint : "Hold to use") : "Turns it on and off", m->name});
+                if (!m->internal) out.push_back({&m->key, m, m->holdKey ? (m->keyHint ? m->keyHint : "Hold to use") : "Turns it on and off", m->name});
                 for (Setting& s : m->settings)
                     if (s.type == Setting::Type::Key && !s.shownKey) out.push_back({&s.key, m, s.Title(), m->name});
                 std::vector<Module::ExtraKey> extra;
@@ -73,13 +73,12 @@ namespace Ui
         }
     }
 
-    // Keybinds window: a card over the panel listing the binds by category; click a key to change it.
-    void KeybindsWindow(ImVec2 panelPos, ImVec2 panelSize, float alpha)
+    bool BeginOverlay(const char* id, const char* title, const char* sub, bool& open, float& t, ImVec2 panelPos, ImVec2 panelSize, float alpha, ImRect& area, ImVec2 size)
     {
-        s_keybindsT = Approach(s_keybindsT, s_keybindsOpen ? 1.f : 0.f, s_keybindsOpen ? 6.f : 9.f);
-        if (s_keybindsT <= 0.f) return;
-        const float e = EaseOutCubic(s_keybindsT);
-        const float w = std::min(540.f, panelSize.x - 80.f), h = std::min(580.f, panelSize.y - 60.f);
+        t = Approach(t, open ? 1.f : 0.f, open ? 6.f : 9.f);
+        if (t <= 0.f) return false;
+        const float e = EaseOutCubic(t);
+        const float w = std::min(size.x, panelSize.x - 80.f), h = std::min(size.y, panelSize.y - 60.f);
         const ImVec2 p = {std::round(panelPos.x + (panelSize.x - w) * 0.5f), std::round(panelPos.y + (panelSize.y - h) * 0.5f + (1.f - e) * 16.f)};
         const ImVec2 q = {p.x + w, p.y + h};
 
@@ -88,18 +87,19 @@ namespace Ui
         ImGui::SetNextWindowSize(panelSize, ImGuiCond_Always);
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha * e);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
-        ImGui::Begin("##clawzbinds", nullptr,
+        ImGui::Begin(id, nullptr,
                      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground |
-                         ImGuiWindowFlags_NoSavedSettings | (s_keybindsOpen ? 0 : ImGuiWindowFlags_NoInputs));
+                         ImGuiWindowFlags_NoSavedSettings | (open ? 0 : ImGuiWindowFlags_NoInputs));
         ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
         ImDrawList* dl = ImGui::GetWindowDrawList();
         TrackDrawList(dl);
         dl->AddRectFilled(panelPos, {panelPos.x + panelSize.x, panelPos.y + panelSize.y}, Fade(IM_COL32(5, 5, 9, 150)), kRadius);
         ImGui::SetCursorScreenPos(panelPos);
-        if (ImGui::InvisibleButton("##bindsdim", panelSize) && !State::bindingKey &&
+        ImGui::SetNextItemAllowOverlap(); // or it keeps the clicks from the card's own buttons
+        if (ImGui::InvisibleButton("##overlaydim", panelSize) && !State::bindingKey &&
             !ImRect(p, q).Contains(ImGui::GetIO().MouseClickedPos[0]))
-            s_keybindsOpen = false;
+            open = false;
 
         dl->PushClipRectFullScreen();
         OuterShadow(dl, p, q, 16.f, Fade(IM_COL32(0, 0, 0, 150)), 36.f, 12.f);
@@ -110,25 +110,61 @@ namespace Ui
         // Header: title, subtitle, close button.
         const float pad = 20.f, x0 = p.x + pad, x1 = q.x - pad;
         const float titleH = TextSize(s_fontSemi, 19.f, "Ag").y;
-        dl->AddText(s_fontSemi, 19.f, {x0 - 1.f, p.y + 18.f}, Fade(kT1), "Keybinds");
-        dl->AddText(s_fontRegular, 12.f, {x0, p.y + 18.f + titleH + 1.f}, Fade(kT3), "Click a key to change it. Keys used twice are marked.");
+        dl->AddText(s_fontSemi, 19.f, {x0 - 1.f, p.y + 18.f}, Fade(kT1), title);
+        dl->AddText(s_fontRegular, 12.f, {x0, p.y + 18.f + titleH + 1.f}, Fade(kT3), sub);
         {
             const ImVec2 cp = {x1 - 28.f, p.y + 16.f};
             ImGui::SetCursorScreenPos(cp);
-            const bool clicked = ImGui::InvisibleButton("##bindsclose", {28.f, 28.f});
+            const bool clicked = ImGui::InvisibleButton("##overlayclose", {28.f, 28.f});
             float& hover = *ImGui::GetStateStorage()->GetFloatRef(ImGui::GetItemID(), 0.f);
             hover = Approach(hover, ImGui::IsItemHovered() ? 1.f : 0.f, 10.f);
             dl->AddRectFilled(cp, {cp.x + 28.f, cp.y + 28.f}, Fade(WithAlpha(IM_COL32(255, 255, 255, 14), hover)), 8.f);
             IconText(dl, {cp.x + 14.f, cp.y + 14.f}, 0xE711 /* close */, 11.f, Fade(Mix(kT3, kT1, hover)));
-            if (clicked && !State::bindingKey) s_keybindsOpen = false;
+            if (clicked && !State::bindingKey) open = false;
         }
+        area = {x0, p.y + 18.f + titleH + 1.f + 16.f + 14.f, x1, q.y - 16.f};
+        return true;
+    }
+    void EndOverlay()
+    {
+        ImGui::End();
+        ImGui::PopStyleVar(2);
+    }
+
+    float BeginOverlayList(const ImRect& area)
+    {
+        const float mx = 10.f, my = 6.f;
+        ImGui::SetCursorScreenPos({area.Min.x - mx, area.Min.y - my});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {mx, my});
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8.f, 10.f});
+        ImGui::BeginChild("##overlaylist", {area.GetWidth() + mx * 2.f, area.GetHeight() + my * 2.f}, ImGuiChildFlags_AlwaysUseWindowPadding,
+                          ImGuiWindowFlags_NoBackground);
+        TrackDrawList(ImGui::GetWindowDrawList());
+        ImGui::PushFont(s_fontRegular, 12.f);
+        return ImGui::GetContentRegionAvail().x;
+    }
+    void EndOverlayList()
+    {
+        ImGui::PopFont();
+        ImGui::Dummy({0, 2});
+        ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+    }
+
+    // Keybinds window: the binds by category; click a key to change it.
+    void KeybindsWindow(ImVec2 panelPos, ImVec2 panelSize, float alpha)
+    {
+        ImRect area;
+        if (!BeginOverlay("##clawzbinds", "Keybinds", "Click a key to change it. Keys used twice are marked.", s_keybindsOpen, s_keybindsT, panelPos, panelSize, alpha, area)) return;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float x0 = area.Min.x, x1 = area.Max.x;
 
         // Filter + conflict summary.
         std::vector<Bind> binds = AllBinds();
         int conflicts = 0;
         for (const Bind& b : binds)
             if (KeyConflict(b.key, b.key ? *b.key : State::menuKey.load()) && (!b.module || b.module->available)) ++conflicts;
-        float y = p.y + 18.f + titleH + 1.f + 16.f + 14.f;
+        float y = area.Min.y;
         ImGui::SetCursorScreenPos({x0, y});
         static const std::vector<const char*> filters = {"Bound keys", "All modules"};
         const int f = Segmented("##bindsfilter", filters, s_keybindsFilter, 240.f);
@@ -148,15 +184,7 @@ namespace Ui
         y += 28.f + 14.f;
 
         // The list: one section per category (menu key first).
-        const float mx = 10.f, my = 6.f;
-        ImGui::SetCursorScreenPos({x0 - mx, y - my});
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {mx, my});
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8.f, 10.f});
-        ImGui::BeginChild("##bindslist", {x1 - x0 + mx * 2.f, q.y - 16.f - y + my * 2.f}, ImGuiChildFlags_AlwaysUseWindowPadding,
-                          ImGuiWindowFlags_NoBackground);
-        TrackDrawList(ImGui::GetWindowDrawList());
-        ImGui::PushFont(s_fontRegular, 12.f);
-        const float cw = ImGui::GetContentRegionAvail().x;
+        const float cw = BeginOverlayList({x0, y, x1, area.Max.y});
         int shown = 0;
         for (int c = -1; c < static_cast<int>(Category::Count); ++c)
         {
@@ -198,12 +226,7 @@ namespace Ui
             }
         }
         if (!shown) EmptyState("No keys bound yet", "Bind a key on a module's page, or show all modules", cw, 0xE765);
-        ImGui::PopFont();
-        ImGui::Dummy({0, 2});
-        ImGui::EndChild();
-        ImGui::PopStyleVar(2);
-
-        ImGui::End();
-        ImGui::PopStyleVar(2);
+        EndOverlayList();
+        EndOverlay();
     }
 }

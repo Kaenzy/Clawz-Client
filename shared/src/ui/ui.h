@@ -121,6 +121,9 @@ namespace Ui
     inline int s_settingsLayout = 0, s_menuSize = 1;
     inline constexpr float kMenuScales[] = {0.88f, 1.f, 1.12f};
     inline bool s_keybindsOpen = false; // Settings -> Keybinds window over the panel
+    inline bool s_visibilityOpen = false; // the same for HUD Visibility (GDK)
+    inline bool s_crosshairOpen = false; // Custom Crosshair's pixel editor (GDK)
+    inline Module* s_visibilityModule = nullptr; // its unfolded element
     inline bool s_moduleWindow = false; // classic layout: the selected module's page is open (preview in the dock)
     inline float s_moduleWindowT = 0.f;
     // The chosen menu size, smaller when the game's picture has no room for the panel (low resolutions).
@@ -207,6 +210,8 @@ namespace Ui
     void SliderRow(Setting& s, float width);
     void ChoiceRow(Setting& s, float width);
     int ChoiceLine(const char* id, const char* label, const char* desc, const std::vector<const char*>& items, int selected, float width);
+    // The same on one line: name on the left, `choicesW` wide choices on the right; returns the clicked one or -1.
+    int ChoiceInline(const char* id, const char* label, const std::vector<const char*>& items, int selected, float indent, float width, float choicesW);
     // Segmented control across `width`; returns the clicked index or -1. Wraps into rows when crowded.
     int Segmented(const char* id, const std::vector<const char*>& items, int selected, float width, float height = 28.f);
     void SliderGroupCard(Setting* const* items, int count, float width);
@@ -234,6 +239,16 @@ namespace Ui
     const char* KeyConflict(const int* self, int vk);
     const char* KeyConflictText(const int* self, int vk);
     void KeybindsWindow(ImVec2 panelPos, ImVec2 panelSize, float alpha);
+    void HudVisibilityWindow(ImVec2 panelPos, ImVec2 panelSize, float alpha); // GDK: visibilitywindow.cpp
+    void CrosshairEditorWindow(ImVec2 panelPos, ImVec2 panelSize, float alpha); // GDK: crosshaireditor.cpp
+    void CrosshairEditorDebug();
+    // A card over the panel with title and close button. False = closed, nothing to draw; else `area` = the room below the
+    // title, and EndOverlay ends it. `t` = its open animation. The list scrolls and returns its width.
+    bool BeginOverlay(const char* id, const char* title, const char* sub, bool& open, float& t, ImVec2 panelPos, ImVec2 panelSize, float alpha, ImRect& area,
+                      ImVec2 size = {540.f, 580.f}); // smaller when the panel is
+    void EndOverlay();
+    float BeginOverlayList(const ImRect& area);
+    void EndOverlayList();
     void WarnKeyConflict(const int* self, int vk); // toast after binding a key that's already used
     void DrawHudEditorBackdrop(); // hudeditor.cpp
     void DrawHudEditor();
