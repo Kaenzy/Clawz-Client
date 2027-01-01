@@ -120,6 +120,31 @@ namespace ModuleUtil
         m->settings.push_back(Setting::MakeColor("Bad color", IM_COL32(240, 100, 100, 255)).Under(parent).Label("Bad"));
     }
 
+    // ---- preview
+    PreviewFit::PreviewFit(ImDrawList* drawList) : dl(drawList), boxMin(dl->GetClipRectMin()), boxMax(dl->GetClipRectMax())
+    {
+        dl->PushClipRect({-16000.f, -16000.f}, {16000.f, 16000.f});
+        firstVertex = dl->VtxBuffer.Size;
+        firstCommand = dl->CmdBuffer.Size - 1; // the one with the clip rect just set
+    }
+
+    void PreviewFit::Place(ImVec2 from, ImVec2 to, float scale)
+    {
+        for (int i = firstVertex; i < dl->VtxBuffer.Size; ++i)
+        {
+            ImVec2& v = dl->VtxBuffer[i].pos;
+            v = {to.x + (v.x - from.x) * scale, to.y + (v.y - from.y) * scale};
+        }
+        for (int i = firstCommand; i < dl->CmdBuffer.Size; ++i)
+        {
+            ImVec4& c = dl->CmdBuffer[i].ClipRect; // the element's own ones move along
+            c = {std::max(to.x + (c.x - from.x) * scale, boxMin.x), std::max(to.y + (c.y - from.y) * scale, boxMin.y),
+                 std::min(to.x + (c.z - from.x) * scale, boxMax.x), std::min(to.y + (c.w - from.y) * scale, boxMax.y)};
+            c.z = std::max(c.z, c.x), c.w = std::max(c.w, c.y); // scrolled out of sight: empty
+        }
+        dl->PopClipRect();
+    }
+
     // ---- element
     StyledHud::StyledHud(const char* name, const char* description, Category category) : Module(name, description, category)
     {
@@ -133,17 +158,11 @@ namespace ModuleUtil
         // shrunk when the box is too small for it).
         const ImVec2 center = {(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f};
         const ImVec2 at = {std::round(center.x - m_previewSize.x * 0.5f), std::round(center.y - m_previewSize.y * 0.5f)};
-        const int start = dl->VtxBuffer.Size;
-        dl->PushClipRect({a.x - 4000.f, a.y - 4000.f}, {b.x + 4000.f, b.y + 4000.f}); // text outside the clip rect is not built
+        PreviewFit fit(dl);
         const ImVec2 size = OnHud(dl, at, true);
-        dl->PopClipRect();
         const float scale = std::min({1.f, (b.x - a.x - 24.f) / std::max(size.x, 1.f), (b.y - a.y - 44.f) / std::max(size.y, 1.f)});
         const ImVec2 real = {std::round(center.x - size.x * scale * 0.5f), std::round(center.y - size.y * scale * 0.5f)};
-        for (int i = start; i < dl->VtxBuffer.Size; ++i)
-        {
-            ImVec2& v = dl->VtxBuffer[i].pos;
-            v = {real.x + (v.x - at.x) * scale, real.y + (v.y - at.y) * scale};
-        }
+        fit.Place(at, real, scale);
         m_previewSize = size;
     }
 

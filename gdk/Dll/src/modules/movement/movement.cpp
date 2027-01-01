@@ -58,49 +58,9 @@ namespace
         AutoSprint() : Module("Auto Sprint", "Always sprint while moving forward", Category::Movement) {}
     };
 
-    // Anti-AFK: after "Every" seconds with no movement or turning, one jump. 1.1.5 faked a position packet
-    // (MovePlayerPacket); 1.26 sends the player's state to the server every tick (PlayerAuthInput) and
-    // servers check it against real movement, so a real input is used instead. Runs on the input tick, which
-    // keeps going while the window is unfocused only if the game ticks; see FEATURES.md.
-    class AntiAfk : public Module
-    {
-    public:
-        AntiAfk() : Module("Anti-AFK", "Jumps once in a while when you've been idle", Category::Misc)
-        {
-            warning = "Might not work on every server";
-            settings.push_back(Setting::MakeSlider("Every", 30.f, 10.f, 120.f, "%.0f s").Desc("Only after this long without you moving"));
-        }
-        // True for the tick the jump key should be held.
-        bool Tick()
-        {
-            Game::Vec3 pos{};
-            float yaw = 0.f, pitch = 0.f;
-            if (!enabled || !Game::PlayerPosition(pos, yaw) || !Game::PlayerRotation(yaw, pitch)) return false;
-            const ULONGLONG now = GetTickCount64();
-            // Falling back down from our own jump moves y, so only horizontal movement and turning count.
-            const bool active = !m_idleSince || std::fabs(pos.x - m_x) > 0.01f || std::fabs(pos.z - m_z) > 0.01f || yaw != m_yaw || pitch != m_pitch;
-            m_x = pos.x, m_z = pos.z, m_yaw = yaw, m_pitch = pitch;
-            if (active)
-            {
-                m_idleSince = now;
-                return false;
-            }
-            if (now - m_idleSince < static_cast<ULONGLONG>(settings[0].value * 1000.f)) return false;
-            m_idleSince = now;
-            Log("antiafk: jump");
-            return true;
-        }
-        void OnDisable() override { m_idleSince = 0; }
-
-    private:
-        ULONGLONG m_idleSince = 0;
-        float m_x = 0.f, m_z = 0.f, m_yaw = 0.f, m_pitch = 0.f;
-    };
-
     ToggleModule* s_sneak;
     ToggleModule* s_sprint;
     AutoSprint* s_autoSprint;
-    AntiAfk* s_antiAfk;
 
     int s_stopSprintTicks = 0;
     bool s_wasForcingSprint = false;
@@ -111,7 +71,6 @@ namespace
         static bool walked = false;
         if (Movement::debugWalk) raw.up = walked = true;
         else if (walked) raw.up = walked = false; // the game keeps it until the real key is let go
-        if (s_antiAfk && s_antiAfk->Tick()) raw.jumpDown = true;
         if (s_sneak && s_sneak->Active())
         {
             // Letting go of the real key leaves a "released" edge in this tick's state, which stood the
@@ -159,7 +118,6 @@ std::vector<Module*> CreateMovementModules()
     s_sprint = new ToggleModule("Toggle Sprint", "Press your sprint key once to keep sprinting", "SPRINT", VK_LCONTROL);
     s_autoSprint = new AutoSprint();
     const bool hooked = Hook(Sigs::Resolve(Sigs::TickUpdateClientInput), &hkTickInput, reinterpret_cast<void**>(&oTickInput), "tickUpdateClientInput");
-    s_antiAfk = new AntiAfk();
-    s_sneak->available = s_sprint->available = s_autoSprint->available = s_antiAfk->available = hooked;
-    return {s_sneak, s_sprint, s_autoSprint, s_antiAfk};
+    s_sneak->available = s_sprint->available = s_autoSprint->available = hooked;
+    return {s_sneak, s_sprint, s_autoSprint};
 }

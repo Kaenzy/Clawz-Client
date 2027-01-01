@@ -9,7 +9,7 @@ Everything is free: no account, key or activation, and the client itself needs n
 | Movement | Toggle Sneak, Toggle Sprint, Auto Sprint |
 | Player | Zoom, Freelook, Snaplook (hold to see behind you), FOV Changer, Static FOV, Smooth Camera, China Hat, Jump Circles, No Hurt Cam, Viewmodel (each hand on its own, or locked together), Swing, Fast Inventory (container screens open and close without the slide; optional: the inventory opens without waiting for the server, off by default), Close Recipe Book (inventory, crafting table and furnaces open without it), Center Mouse (the mouse starts in the middle of a screen) |
 | World | Time Changer, Weather Changer, Hitboxes, Waypoints, Block Overlay, Break Progress, Item Physics |
-| Misc | Entity Smoothing, Unlock FPS, Pause FPS Limit (on by default; only while nobody is at the game), No Auto Offhand, Anti-AFK, Text Hotkeys (messages and commands on keys), Skin Stealer (wear another player's whole skin, or save it), Hive Utils |
+| Misc | Entity Smoothing, Unlock FPS, Pause FPS Limit (on by default; only while nobody is at the game), No Auto Offhand, Text Hotkeys (messages and commands on keys), Skin Stealer (wear another player's whole skin, or save it), Hive Utils |
 
 Also in: HUD editor, HUD Visibility (Settings: where the HUD shows, for all of it or single elements, and a key that hides it), saved configs, keybinds, themes, menu size and layout, live previews, Discord status (switch in the launcher's settings), DirectX version: default, 11 or 12 (Settings, from the next start with the launcher).
 
@@ -34,7 +34,7 @@ Code: `gdk\Dll\src\modules\hud\hudstyle.*` (a new element derives from `StyledHu
 - Fog: no Opacity and no separate sky fog. The game gives the renderer one color plus a start and an end distance
   (LevelRendererPlayer +0x42C..+0x440); how the two are mixed is in its compiled materials. Whether the color's alpha is used
   there: TODO-VERIFY.
-- Anti-AFK (needs the game to keep ticking, also when its window is not focused: TODO-VERIFY) jumps once instead of sending a slightly moved position: 1.26 reports the player's input every tick.
+- Anti-AFK: removed on the user's wish (2027-01-01). Its one jump never ended (a player's report; probably the game keeps `jumpDown` until the real key is let go, as it does with `up`). 1.1.5 still has its own.
 
 ## Left out
 | 1.1.5 module | Why |

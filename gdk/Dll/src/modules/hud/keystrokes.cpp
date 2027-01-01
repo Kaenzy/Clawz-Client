@@ -1,6 +1,6 @@
 // Keystrokes: the movement keys set in Minecraft (or chosen here), space and mouse buttons (+ CPS) as you press them; styles, shape and colors;
 // the preview types on its own.
-#include "common.h"
+#include "hudstyle.h"
 #include "clicks.h"
 #include "form.h"
 #include "gamekeys.h"
@@ -73,15 +73,11 @@ namespace
                                   in(1.5f, 2.4f), in(0.2f, 1.3f)};
             const ImVec2 size = Size();
             const ImVec2 pos{std::round((a.x + b.x - size.x) * 0.5f), std::round((a.y + b.y - size.y) * 0.5f)};
-            const int start = dl->VtxBuffer.Size;
-            dl->PushClipRect({a.x - 4000.f, a.y - 4000.f}, {b.x + 4000.f, b.y + 4000.f});
+            PreviewFit fit(dl);
             Draw(dl, pos, down, clicking ? 8 : 0, rclick ? 5 : 0, m_previewAnim);
-            dl->PopClipRect();
             // Shrunk to fit the box with every row on.
-            const float scale = std::min(1.f, (b.y - a.y - 20.f) / size.y);
             const ImVec2 c{(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f};
-            if (scale < 1.f)
-                for (int i = start; i < dl->VtxBuffer.Size; ++i) dl->VtxBuffer[i].pos = {c.x + (dl->VtxBuffer[i].pos.x - c.x) * scale, c.y + (dl->VtxBuffer[i].pos.y - c.y) * scale};
+            fit.Place(c, c, std::min(1.f, (b.y - a.y - 20.f) / size.y));
         }
 
     private:

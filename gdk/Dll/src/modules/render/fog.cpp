@@ -1,6 +1,7 @@
 // Fog: distance and color of the world fog. 1.26 resolves the fog once per frame into the
-// LevelRendererPlayer (sigs.h FogUpdate): color RGBA +0x42C, start / end in blocks +0x43C / +0x440, render
-// distance in blocks +0x414. Overridden right after that update, before the world renders. Short fog
+// LevelRendererPlayer (its setupFog, Off::kSetupFogFirst): color RGBA +0x42C, start / end in blocks +0x43C / +0x440, render
+// distance in blocks +0x414. Overridden right after that update, before the world renders; not after the base class's
+// (LevelRendererCamera::setupFog), which it calls first: it limits start and end to the vanilla fog again after that. Short fog
 // (end under 40% of the render distance: underwater, lava, powder snow, blindness) stays vanilla.
 #include "common.h"
 #include "fog.h"
@@ -81,6 +82,6 @@ namespace
 Module* CreateFog()
 {
     s_fog = new Fog();
-    s_fog->available = Hook(Sigs::Resolve(Sigs::FogUpdate), &hkFogUpdate, reinterpret_cast<void**>(&oFogUpdate), "LevelRendererPlayer fog update");
+    s_fog->available = Hook(reinterpret_cast<void*>(Game::Base() + Off::kSetupFogFirst), &hkFogUpdate, reinterpret_cast<void**>(&oFogUpdate), "LevelRendererPlayer::setupFog");
     return s_fog;
 }

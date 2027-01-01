@@ -70,6 +70,8 @@ def calls(target):  # is there a direct call to it?
         at = code.find(b"\xE8", at + 1)
     return False
 check(calls(first) and 0x200 < last - first < 0x4000, "kSetupFogFirst is a function that gets called, kSetupFogLast its end")
+# Fog writes after it: it has to be the one with the last word, which limits start (+0x43C) to the vanilla one (+0x418: minss xmm,[reg+0x418])
+check(re.search(rb"\xF3\x0F\x5D[\x80-\xBF]\x18\x04\x00\x00", code[first:last]) is not None, "kSetupFogFirst limits the fog's start")
 
 # ---- the drawText the hook sits on is the one the game's text controls call (mov rax,[rax+slot*8] or mov r10,[rcx+slot*8] in TextComponent::render)
 pattern = next(p for n, p, _ in defs if n == "TextComponentRender")

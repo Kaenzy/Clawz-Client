@@ -60,9 +60,6 @@ namespace Sigs
     inline constexpr Def ActorGetEffect{"Actor::getEffect",
         "48 83 EC 28 4C 8B 41 10 8B 41 18 49 8B 48 48 4D 8B 48 50 49 29 C9 49 C1 E9 03 41 FF C9 41 81 E1 50 B5 A1 E6"};
     // RenderController::getOverlayColor (hit / fire tint of a rendered actor)
-    // LevelRendererCamera::setupFog (LevelRendererPlayer*, void*, float): per frame, writes the resolved
-    // fog color (+0x42C RGBA) and fog start / end in blocks (+0x43C / +0x440) into the LRP. Direct call site.
-    inline constexpr Def FogUpdate{"LevelRendererCamera::setupFog", "F3 0F 10 72 08 E8 ? ? ? ? 48 8B 8E 68 11 00 00", 6};
     inline constexpr Def GetOverlayColor{"RenderController::getOverlayColor", "E8 ? ? ? ? 0F 11 7D ? 4C 89 F9", 1};
     // Batched actor renderer: movaps xmm6,[rip+hurt tint {1,0,0,0.25}]; movaps xmm7,[rip+...] (Hit Color repoints the first)
     inline constexpr Def BatchedHurtTint{"Batched actor renderer hurt tint", "0F 28 35 ? ? ? ? 0F 28 3D ? ? ? ? 48 8B 8D 68 07 00 00"};

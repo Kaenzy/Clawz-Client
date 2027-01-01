@@ -55,6 +55,20 @@ namespace ModuleUtil
         ImU32 color = 0;   // of the value; 0 = the style's text color
     };
 
+    // An element drawn into a preview box that is then moved and shrunk to fit. Text outside the clip rect is not
+    // built, so it is drawn without one; Place() moves the vertices and clips them to the box again.
+    class PreviewFit
+    {
+    public:
+        explicit PreviewFit(ImDrawList* drawList);
+        void Place(ImVec2 from, ImVec2 to, float scale); // point `from` lands on `to`
+
+    private:
+        ImDrawList* dl;
+        ImVec2 boxMin, boxMax;
+        int firstVertex, firstCommand;
+    };
+
     // An element with a card, and a live preview of itself in the inspector.
     class StyledHud : public Module
     {

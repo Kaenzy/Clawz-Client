@@ -60,7 +60,7 @@ namespace Off
     constexpr int kFrameSlot = 34;
     constexpr uintptr_t kLocalPlayerVtable = 0x10450F70;
     constexpr uintptr_t kWebRtcPeerVtable = 0x104AFF90;
-    constexpr uintptr_t kSetupFogFirst = 0x5D4B870, kSetupFogLast = 0x5D4C394; // LevelRendererPlayer::setupFog
+    constexpr uintptr_t kSetupFogFirst = 0x5D4B870, kSetupFogLast = 0x5D4C394; // LevelRendererPlayer::setupFog (this, ScreenContext&, float): calls the base class's, then limits start and end again
 
     // Vtable slots
     constexpr int kGetLocalPlayer = 13;       // ClientInstance: resolves the WeakEntityRef to the LocalPlayer
